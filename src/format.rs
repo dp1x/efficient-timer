@@ -77,24 +77,9 @@ pub fn format_signed_duration(delta: Duration, negative: bool) -> String {
     format!("{sign}{mins:02}:{secs:02}.{millis:03}")
 }
 
-/// Format a measured clock offset in milliseconds, e.g. `+12.3 ms`.
+/// Format a measured clock offset in milliseconds, e.g. `+12 ms` / `-1234 ms`.
 pub fn format_offset_ms(offset_ms: i64) -> String {
-    let sign = if offset_ms < 0 { '-' } else { '+' };
-    let abs = offset_ms.unsigned_abs();
-    let whole = abs / 1000;
-    let frac = abs % 1000;
-    let prefix = if whole > 0 {
-        format!("{sign}{whole}.{frac:03}")
-    } else {
-        format!("{sign}0.{frac:03}")
-    };
-    let trimmed = prefix.trim_end_matches('0');
-    let trimmed = if trimmed.ends_with('.') {
-        format!("{trimmed}0")
-    } else {
-        trimmed.to_string()
-    };
-    format!("{trimmed} ms")
+    format!("{offset_ms:+} ms")
 }
 
 /// Format a byte count as megabytes with one decimal, e.g. `24.3 MB`.
@@ -143,10 +128,10 @@ mod tests {
         assert_eq!(format_offset_seconds(14_400), "+04:00");
         assert_eq!(format_offset_seconds(-18_000), "-05:00");
         assert_eq!(format_offset_seconds(19_800), "+05:30");
-        assert_eq!(format_offset_ms(0), "+0.0 ms");
-        assert_eq!(format_offset_ms(42), "+42.0 ms");
-        assert_eq!(format_offset_ms(-1234), "-1.234 ms");
-        assert_eq!(format_offset_ms(1234), "+1.234 ms");
+        assert_eq!(format_offset_ms(0), "+0 ms");
+        assert_eq!(format_offset_ms(42), "+42 ms");
+        assert_eq!(format_offset_ms(-1234), "-1234 ms");
+        assert_eq!(format_offset_ms(1234), "+1234 ms");
     }
 
     #[test]
