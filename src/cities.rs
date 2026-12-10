@@ -769,10 +769,7 @@ pub fn lookup_city(query: &str) -> Option<&'static CityEntry> {
     }
     CITIES.iter().find(|entry| {
         entry.name.eq_ignore_ascii_case(normalized.as_str())
-            || entry
-                .aliases
-                .iter()
-                .any(|alias| *alias == normalized.as_str())
+            || entry.aliases.contains(&normalized.as_str())
     })
 }
 

@@ -107,7 +107,7 @@ fn point_segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
 /// Convert RGBA to the ARGB32 network-byte-order buffer used by StatusNotifierItem.
 pub fn rgba_to_argb32_network(rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgba.len());
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         out.extend_from_slice(&[px[3], px[0], px[1], px[2]]);
     }
     out

@@ -1010,7 +1010,7 @@ mod tests {
                         hour: target.hour() as u8,
                         minute: target.minute() as u8,
                         label: format!("a{step}"),
-                        days: [seed % 2 == 0; 7],
+                        days: [seed.is_multiple_of(2); 7],
                         sound: None,
                         snooze_minutes: 5,
                         enabled: true,
@@ -1026,7 +1026,7 @@ mod tests {
                     .alarms()
                     .first()
                     .map_or(DaemonCommand::AlertDismissAll, |a| {
-                        DaemonCommand::AlarmSetEnabled(a.id, seed % 2 == 0)
+                        DaemonCommand::AlarmSetEnabled(a.id, seed.is_multiple_of(2))
                     }),
                 _ => DaemonCommand::TimerToggleLoop(e.timers().first().map_or(1, |t| t.id)),
             };

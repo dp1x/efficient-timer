@@ -91,7 +91,7 @@ impl Worker {
         if self.output.is_none() {
             match DeviceSinkBuilder::open_default_sink() {
                 Ok(device) => {
-                    let player = Player::connect_new(&device.mixer());
+                    let player = Player::connect_new(device.mixer());
                     self.output = Some(Output {
                         player,
                         _device: device,
