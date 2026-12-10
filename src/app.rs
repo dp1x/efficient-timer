@@ -45,6 +45,10 @@ pub struct EfficientTimerApp {
     hidden: bool,
     /// True once the user chose Quit; allows the window to actually close.
     quit: bool,
+    /// A "Hide to Tray" was requested from the File menu this frame.
+    hide_requested: bool,
+    /// Whether the About dialog is open.
+    about_open: bool,
     ui_visible: Arc<AtomicBool>,
     startup_warning: Option<String>,
     ram_bytes: Option<u64>,
@@ -78,6 +82,8 @@ impl EfficientTimerApp {
             tray,
             hidden: false,
             quit: false,
+            hide_requested: false,
+            about_open: false,
             ui_visible,
             startup_warning,
             ram_bytes: None,
@@ -263,6 +269,7 @@ impl eframe::App for EfficientTimerApp {
                     .inner_margin(egui::Margin::symmetric(6, 4)),
             )
             .show(ui, |ui| {
+                menu_bar(ui, self);
                 header::show(ui, &self.snapshot, &now_local, precision, &self.daemon);
                 ui.add_space(2.0);
                 quick_bar::show(ui, &mut self.quick, &self.daemon, &mut self.tabs.active);
@@ -345,6 +352,33 @@ impl eframe::App for EfficientTimerApp {
                     });
             });
 
+        if self.about_open {
+            egui::Window::new("About Efficient Timer")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut self.about_open)
+                .show(&ctx, |ui| {
+                    ui.label(egui::RichText::new("Efficient Timer").strong().size(16.0));
+                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.label("Tactical desktop clock, alarm, timer, stopwatch and world clock suite.");
+                    ui.label("Native Rust | eframe + egui (glow) | RFC 4330 SNTP | no telemetry");
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("MIT licensed - https://github.com/dp1x/efficient-timer")
+                            .small()
+                            .color(theme::SHADOW),
+                    );
+                });
+        }
+
+        if self.hide_requested {
+            self.hide_requested = false;
+            self.hide_window(&ctx);
+        }
+        if self.quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+
         // Adaptive repaint discipline. eframe never calls ui() while the window is
         // hidden, so nothing here runs (and nothing repaints) in tray mode.
         let interval = if self.snapshot.stopwatch.running()
@@ -362,6 +396,38 @@ impl eframe::App for EfficientTimerApp {
         };
         ctx.request_repaint_after(interval);
     }
+}
+
+/// Classic menu bar: File (hide/quit), View (tabs), Help (about).
+fn menu_bar(ui: &mut Ui, app: &mut EfficientTimerApp) {
+    egui::MenuBar::new().ui(ui, |ui| {
+        ui.menu_button("File", |ui| {
+            if ui.button("Hide to Tray").clicked() {
+                app.hide_requested = true;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Quit").clicked() {
+                app.quit = true;
+                ui.close();
+            }
+        });
+        ui.menu_button("View", |ui| {
+            for tab in Tab::ALL {
+                let selected = app.tabs.active == tab;
+                if ui.selectable_label(selected, tab.label()).clicked() {
+                    app.tabs.active = tab;
+                    ui.close();
+                }
+            }
+        });
+        ui.menu_button("Help", |ui| {
+            if ui.button("About Efficient Timer").clicked() {
+                app.about_open = true;
+                ui.close();
+            }
+        });
+    });
 }
 
 #[cfg(test)]
