@@ -29,7 +29,10 @@ pub fn format_clock<Tz: TimeZone>(time: &DateTime<Tz>, precision: Precision) -> 
 }
 
 /// Format the calendar date of a timestamp, e.g. `Wed 2026-12-10`.
-pub fn format_date<Tz: TimeZone>(time: &DateTime<Tz>) -> String {
+pub fn format_date<Tz: TimeZone>(time: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
     time.format("%a %Y-%m-%d").to_string()
 }
 

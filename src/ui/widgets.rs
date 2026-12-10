@@ -406,7 +406,7 @@ pub fn progress_bar(ui: &mut Ui, fraction: f32, width: f32) {
     bevel_border(painter, rect, false);
     let inner = rect.shrink(2.0);
     let filled = inner.width() * fraction.clamp(0.0, 1.0);
-    let segment = 5.0;
+    let segment: f32 = 5.0;
     let mut x = inner.left();
     while x < inner.left() + filled {
         let w = segment.min(inner.left() + filled - x);
