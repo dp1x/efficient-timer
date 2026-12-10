@@ -1,5 +1,8 @@
 # Efficient Timer
 
+[![CI](https://github.com/dp1x/efficient-timer/actions/workflows/ci.yml/badge.svg)](https://github.com/dp1x/efficient-timer/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/dp1x/efficient-timer?include_prereleases&label=alpha)](https://github.com/dp1x/efficient-timer/releases)
+
 A single-binary, zero-bloat native Rust desktop clock, alarm, timer, stopwatch and world clock
 suite built with `eframe`/`egui` (glow renderer). Tactical 2000s-classic UI, decoupled timing
 daemon, SNTP time synchronization, system tray support and a tiny memory footprint.
@@ -23,6 +26,15 @@ daemon, SNTP time synchronization, system tray support and a tiny memory footpri
 - qBittorrent-style status bar: daemon health, NTP offset/RTT, next alarm, active timers, RAM
 - Close-to-tray behavior with a timing daemon that never pauses
 - Adaptive repaint discipline: zero idle spin, 1 Hz..60 Hz depending on what is displayed
+- Classic File / View / Help menu bar, dense beveled tables and zero UI animations
+
+## Usage
+
+- `25m`, `1h 30m 10s`, `90s` - start a countdown from the Quick bar.
+- `14:30` or `at 07:00` - create an alarm at that wall-clock time.
+- `dubai to tokyo` - preview the live offset between two cities.
+- Closing the window hides it to the tray; timers, alarms and NTP keep running.
+  Use the tray menu (or File > Quit) to exit.
 
 ## Architecture
 
@@ -36,8 +48,9 @@ daemon, SNTP time synchronization, system tray support and a tiny memory footpri
 
 ## Build
 
-The project targets Windows ARM64 (primary), Windows x86_64 and Linux x86_64. All builds run in
-GitHub Actions:
+All compilation, formatting checks, clippy, tests and release builds run in GitHub Actions CI/CD
+(see [AGENTS.md](AGENTS.md)). The project targets Windows ARM64 (primary), Windows x86_64 and
+Linux x86_64:
 
 ```
 cargo build --release
@@ -45,7 +58,8 @@ cargo build --release
 
 ## Releases
 
-Alpha pre-releases only until v1.0 is declared: `v0.1.0-alpha.N`.
+Alpha pre-releases only until v1.0 is declared: `v0.1.0-alpha.N`. Download the latest binaries
+from the [releases page](https://github.com/dp1x/efficient-timer/releases).
 
 ## License
 
