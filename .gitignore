@@ -1,0 +1,13 @@
+# Rust build artifacts
+/target
+**/*.rs.bk
+*.pdb
+
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+*.swp
+
+# Local logs and scratch output
+*.log
+/scratch

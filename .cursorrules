@@ -1,0 +1,9 @@
+# Efficient Timer - agent rules (mirrors AGENTS.md)
+
+- Never compile locally: no `cargo build`, `cargo check`, `cargo test`, `cargo run`. All builds,
+  fmt checks, clippy, tests and release builds run in GitHub Actions CI/CD.
+- Put scratch files, logs, patches and caches on `R:\efficient-timer-scratch\`, never on `C:\`.
+- Never tag v1.0 or v1.0.0. Use pre-1.0 alpha tags (v0.1.0-alpha.N) until the user declares v1.0.
+- Production code must not use unwrap/expect; propagate structured errors and degrade gracefully.
+- Keep channels bounded, state machines explicit, and logging structured via tracing.
+- Every feature needs unit, invariant, parser and concurrency stress tests.
