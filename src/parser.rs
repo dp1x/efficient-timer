@@ -51,7 +51,8 @@ pub fn parse_quick(input: &str) -> Result<QuickCommand, ParseError> {
     if let Some((from, to)) = lower.split_once(" to ") {
         let from = from.trim();
         let to = to.trim();
-        let from_city = lookup_city(from).ok_or_else(|| ParseError::UnknownCity(from.to_string()))?;
+        let from_city =
+            lookup_city(from).ok_or_else(|| ParseError::UnknownCity(from.to_string()))?;
         let to_city = lookup_city(to).ok_or_else(|| ParseError::UnknownCity(to.to_string()))?;
         return Ok(QuickCommand::ZonePair {
             from: from_city,
@@ -136,7 +137,7 @@ pub fn parse_duration(input: &str) -> Option<Duration> {
     if !seen_any || !total_secs.is_finite() || total_secs <= 0.0 {
         return None;
     }
-    let duration = Duration::from_secs_f64(total_secs);
+    let duration = Duration::try_from_secs_f64(total_secs).ok()?;
     if duration > MAX_DURATION {
         return None;
     }
@@ -188,8 +189,17 @@ mod tests {
 
     #[test]
     fn parses_alarm_times() {
-        assert_eq!(parse_quick("14:30"), Ok(QuickCommand::Alarm { hour: 14, minute: 30 }));
-        assert_eq!(parse_quick("07:00"), Ok(QuickCommand::Alarm { hour: 7, minute: 0 }));
+        assert_eq!(
+            parse_quick("14:30"),
+            Ok(QuickCommand::Alarm {
+                hour: 14,
+                minute: 30
+            })
+        );
+        assert_eq!(
+            parse_quick("07:00"),
+            Ok(QuickCommand::Alarm { hour: 7, minute: 0 })
+        );
         assert_eq!(
             parse_quick("at 7:05"),
             Ok(QuickCommand::Alarm { hour: 7, minute: 5 })

@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{DateTime, Days, Local, LocalResult, NaiveDateTime, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, Days, Local, LocalResult, NaiveDateTime, TimeZone};
 
 pub type AlarmId = u64;
 
@@ -156,7 +156,12 @@ impl Alarm {
             }
             self.snoozed_until = None;
             self.last_fired_minute = Some(epoch_minute(&now));
-            self.compute_next(now);
+            if self.is_one_shot() {
+                self.enabled = false;
+                self.next_fire = None;
+            } else {
+                self.compute_next(now);
+            }
             return AlarmCheck::Fired;
         }
         let Some(next) = self.next_fire else {
@@ -196,11 +201,11 @@ impl Alarm {
     /// Enable or disable, rescheduling accordingly.
     pub fn set_enabled(&mut self, enabled: bool, now: DateTime<Local>) {
         self.enabled = enabled;
+        self.snoozed_until = None;
         if enabled {
             self.compute_next(now);
         } else {
             self.next_fire = None;
-            self.snoozed_until = None;
         }
     }
 }
@@ -208,7 +213,7 @@ impl Alarm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Offset;
+    use chrono::{Offset, Timelike};
     use chrono_tz::America::New_York;
 
     fn ny(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<chrono_tz::Tz> {

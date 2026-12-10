@@ -11,7 +11,12 @@ pub fn format_clock<Tz: TimeZone>(time: &DateTime<Tz>, precision: Precision) -> 
     match precision {
         Precision::HoursMinutes => format!("{:02}:{:02}", time.hour(), time.minute()),
         Precision::HoursMinutesSeconds => {
-            format!("{:02}:{:02}:{:02}", time.hour(), time.minute(), time.second())
+            format!(
+                "{:02}:{:02}:{:02}",
+                time.hour(),
+                time.minute(),
+                time.second()
+            )
         }
         Precision::HoursMinutesSecondsMillis => format!(
             "{:02}:{:02}:{:02}.{:03}",

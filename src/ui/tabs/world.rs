@@ -109,7 +109,13 @@ pub fn show(
                 match tz_name.parse::<Tz>() {
                     Ok(tz) => {
                         let local = preview.with_timezone(&tz);
-                        widgets::cell(ui, &format::format_clock(&local, precision), 100.0, true, false);
+                        widgets::cell(
+                            ui,
+                            &format::format_clock(&local, precision),
+                            100.0,
+                            true,
+                            false,
+                        );
                         widgets::cell(ui, &format::format_date(&local), 105.0, true, false);
                         widgets::cell(ui, &format::format_utc_offset(&local), 80.0, true, false);
                         let tz_offset = local.offset().fix().local_minus_utc();

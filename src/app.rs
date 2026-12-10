@@ -61,7 +61,8 @@ impl EfficientTimerApp {
     ) -> Self {
         theme::apply(&cc.egui_ctx);
         let ui_visible = Arc::new(AtomicBool::new(true));
-        let (daemon, updates) = DaemonHandle::spawn(cc.egui_ctx.clone(), ui_visible.clone(), &config);
+        let (daemon, updates) =
+            DaemonHandle::spawn(cc.egui_ctx.clone(), ui_visible.clone(), &config);
         let tray = Some(spawn_tray(cc.egui_ctx.clone()));
         Self {
             daemon,
@@ -205,7 +206,8 @@ impl eframe::App for EfficientTimerApp {
         }
 
         if let Some(tray) = &self.tray {
-            for action in tray.poll() {
+            let actions = tray.poll();
+            for action in actions {
                 self.handle_tray(action, ctx);
             }
         }
@@ -254,7 +256,7 @@ impl eframe::App for EfficientTimerApp {
             DateTime::<Local>::from(shift_system_time(now_wall, self.snapshot.clock.offset_ms));
         let precision = self.precision();
 
-        egui::TopBottomPanel::top("header_panel")
+        egui::Panel::top("header_panel")
             .frame(
                 egui::Frame::new()
                     .fill(theme::WINDOW_BG)
@@ -266,14 +268,14 @@ impl eframe::App for EfficientTimerApp {
                 quick_bar::show(ui, &mut self.quick, &self.daemon, &mut self.tabs.active);
                 if let Some(warning) = &self.startup_warning {
                     ui.label(
-                        egui::RichText::new(warning)
+                        egui::RichText::new(warning.as_str())
                             .small()
                             .color(theme::ALERT_BG),
                     );
                 }
             });
 
-        egui::TopBottomPanel::bottom("status_panel")
+        egui::Panel::bottom("status_panel")
             .frame(egui::Frame::new().fill(theme::WINDOW_BG))
             .show(ui, |ui| {
                 status_bar::show(ui, &self.snapshot, self.ram_bytes, &now_local);
@@ -292,19 +294,13 @@ impl eframe::App for EfficientTimerApp {
                             self.tabs.active = tab;
                         }
                     }
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "v{}  ALPHA",
-                                    env!("CARGO_PKG_VERSION")
-                                ))
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("v{}  ALPHA", env!("CARGO_PKG_VERSION")))
                                 .small()
                                 .color(theme::SHADOW),
-                            );
-                        },
-                    );
+                        );
+                    });
                 });
                 ui.add_space(2.0);
                 egui::ScrollArea::vertical()

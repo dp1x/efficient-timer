@@ -33,18 +33,30 @@ pub const ROW_TINT: Color32 = Color32::from_rgb(0xF4, 0xF1, 0xEA);
 
 /// Install the theme on a context. Zero animations, dense spacing, classic chrome.
 pub fn apply(ctx: &egui::Context) {
-    let mut style = (*ctx.style()).clone();
+    let mut style = (*ctx.global_style()).clone();
     style.animation_time = 0.0;
     style.spacing.item_spacing = Vec2::new(4.0, 3.0);
     style.spacing.button_padding = Vec2::new(6.0, 2.0);
     style.spacing.interact_size = Vec2::new(24.0, 18.0);
     style.spacing.slider_width = 120.0;
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(16.0, FontFamily::Proportional)),
+        (
+            TextStyle::Heading,
+            FontId::new(16.0, FontFamily::Proportional),
+        ),
         (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
-        (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
+        (
+            TextStyle::Monospace,
+            FontId::new(13.0, FontFamily::Monospace),
+        ),
+        (
+            TextStyle::Button,
+            FontId::new(13.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(11.0, FontFamily::Proportional),
+        ),
     ]
     .into();
 
@@ -93,5 +105,5 @@ pub fn apply(ctx: &egui::Context) {
     visuals.widgets.open.bg_stroke = Stroke::new(1.0, SHADOW);
 
     style.visuals = visuals;
-    ctx.set_style(style);
+    ctx.set_global_style(style);
 }

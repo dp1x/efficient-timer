@@ -100,8 +100,8 @@ impl NtpWorker {
             .name("ntp-worker".into())
             .spawn(move || {
                 while let Ok(request) = rx.recv() {
-                    let result =
-                        client::query(&request.server, request.timeout).map_err(|err| err.to_string());
+                    let result = client::query(&request.server, request.timeout)
+                        .map_err(|err| err.to_string());
                     let message = DaemonCommand::NtpResult {
                         server: request.server.display(),
                         result,
@@ -139,9 +139,7 @@ fn run_daemon(
 ) {
     let start = Instant::now();
     let mut engine = Engine::new(config, start, SystemTime::now());
-    let mut last_snapshot = start
-        .checked_sub(Duration::from_secs(2))
-        .unwrap_or(start);
+    let mut last_snapshot = start.checked_sub(Duration::from_secs(2)).unwrap_or(start);
     let mut dirty = true;
     loop {
         let now = Instant::now();
@@ -221,7 +219,8 @@ fn apply_effects(
             }
             Effect::StartNtp { server } => {
                 if !ntp.request(server.clone()) {
-                    let _ = cmd_tx.send(DaemonCommand::NtpResult {
+                    // Never block the daemon on its own command queue.
+                    let _ = cmd_tx.try_send(DaemonCommand::NtpResult {
                         server: server.display(),
                         result: Err("NTP worker unavailable".to_string()),
                     });
@@ -303,7 +302,10 @@ mod tests {
         let (handle, _updates) = DaemonHandle::spawn(ctx, visible, &offline_config());
         let started = Instant::now();
         drop(handle);
-        assert!(started.elapsed() < Duration::from_secs(5), "shutdown must be prompt");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "shutdown must be prompt"
+        );
     }
 
     #[test]
@@ -319,7 +321,10 @@ mod tests {
             start: true,
         });
         std::thread::sleep(Duration::from_millis(300));
-        assert!(updates.try_recv().is_err(), "hidden UI must not receive snapshots");
+        assert!(
+            updates.try_recv().is_err(),
+            "hidden UI must not receive snapshots"
+        );
         drop(handle);
     }
 }

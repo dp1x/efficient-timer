@@ -61,10 +61,9 @@ fn validate_host(host: &str) -> Result<(), ServerSpecError> {
     }
     if host.contains(':') {
         // A colon means this must be a literal IPv6 address.
-        return host
-            .parse::<std::net::Ipv6Addr>()
-            .map(|_| ())
-            .map_err(|_| ServerSpecError::InvalidHost(host.to_string()));
+        host.parse::<std::net::Ipv6Addr>()
+            .map_err(|_| ServerSpecError::InvalidHost(host.to_string()))?;
+        return Ok(());
     }
     let valid = host
         .chars()
@@ -95,11 +94,15 @@ pub fn parse_server_spec(input: &str) -> Result<ServerSpec, ServerSpecError> {
         } else {
             return Err(ServerSpecError::InvalidHost(trimmed.to_string()));
         };
-        return Ok(ServerSpec { host: host.to_string(), port });
+        return Ok(ServerSpec {
+            host: host.to_string(),
+            port,
+        });
     }
     match trimmed.rsplit_once(':') {
         Some((host, port_text))
-            if !host.contains(':') && !port_text.is_empty()
+            if !host.contains(':')
+                && !port_text.is_empty()
                 && port_text.chars().all(|c| c.is_ascii_digit()) =>
         {
             validate_host(host)?;
@@ -168,7 +171,11 @@ pub fn query(spec: &ServerSpec, timeout: Duration) -> Result<NtpSample, NtpError
         host: spec.host.clone(),
         reason: "no addresses found".to_string(),
     })?;
-    let bind_addr = if addr.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+    let bind_addr = if addr.is_ipv6() {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
+    };
     let socket = UdpSocket::bind(bind_addr)?;
     socket.connect(addr)?;
     socket.set_read_timeout(Some(timeout))?;
@@ -279,23 +286,46 @@ mod tests {
     fn rejects_invalid_server_specs() {
         assert_eq!(parse_server_spec(""), Err(ServerSpecError::Empty));
         assert_eq!(parse_server_spec("   "), Err(ServerSpecError::Empty));
-        assert_eq!(parse_server_spec("host:0"), Err(ServerSpecError::InvalidPort));
-        assert_eq!(parse_server_spec("host:99999"), Err(ServerSpecError::InvalidPort));
-        assert!(matches!(parse_server_spec("host:abc"), Err(ServerSpecError::InvalidHost(_))));
-        assert!(matches!(parse_server_spec("ho st"), Err(ServerSpecError::InvalidHost(_))));
-        assert!(matches!(parse_server_spec("http://x"), Err(ServerSpecError::InvalidHost(_))));
-        assert!(matches!(parse_server_spec("[nope]:123"), Err(ServerSpecError::InvalidHost(_))));
-        assert!(matches!(parse_server_spec("[::1]x"), Err(ServerSpecError::InvalidHost(_))));
+        assert_eq!(
+            parse_server_spec("host:0"),
+            Err(ServerSpecError::InvalidPort)
+        );
+        assert_eq!(
+            parse_server_spec("host:99999"),
+            Err(ServerSpecError::InvalidPort)
+        );
+        assert!(matches!(
+            parse_server_spec("host:abc"),
+            Err(ServerSpecError::InvalidHost(_))
+        ));
+        assert!(matches!(
+            parse_server_spec("ho st"),
+            Err(ServerSpecError::InvalidHost(_))
+        ));
+        assert!(matches!(
+            parse_server_spec("http://x"),
+            Err(ServerSpecError::InvalidHost(_))
+        ));
+        assert!(matches!(
+            parse_server_spec("[nope]:123"),
+            Err(ServerSpecError::InvalidHost(_))
+        ));
+        assert!(matches!(
+            parse_server_spec("[::1]x"),
+            Err(ServerSpecError::InvalidHost(_))
+        ));
     }
 
     #[test]
     fn query_success_against_mock_server() {
-        let addr = mock_server(|request| {
-            Some(craft_response(request, SystemTime::now(), true))
-        });
+        let addr = mock_server(|request| Some(craft_response(request, SystemTime::now(), true)));
         let sample = query(&spec_for(addr), Duration::from_secs(2)).expect("query must succeed");
         // Localhost exchange: offset should be tiny and RTT small but non-negative.
-        assert!(sample.offset_ms().abs() < 500.0, "offset {}", sample.offset_ms());
+        assert!(
+            sample.offset_ms().abs() < 500.0,
+            "offset {}",
+            sample.offset_ms()
+        );
         assert!(sample.rtt_ms() >= 0.0);
         assert!(sample.rtt_ms() < 1000.0, "rtt {}", sample.rtt_ms());
     }
@@ -312,9 +342,7 @@ mod tests {
 
     #[test]
     fn query_rejects_origin_mismatch() {
-        let addr = mock_server(|request| {
-            Some(craft_response(request, SystemTime::now(), false))
-        });
+        let addr = mock_server(|request| Some(craft_response(request, SystemTime::now(), false)));
         let err = query(&spec_for(addr), Duration::from_secs(2)).expect_err("must reject");
         assert!(matches!(err, NtpError::OriginMismatch), "got {err:?}");
     }

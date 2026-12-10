@@ -10,9 +10,11 @@ pub fn process_memory_bytes() -> Option<u64> {
 
 #[cfg(target_os = "windows")]
 mod imp {
-    /// Win32 `PROCESS_MEMORY_COUNTERS` layout (see psapi.h).
+    /// Win32 `PROCESS_MEMORY_COUNTERS` layout (see psapi.h). Most fields are
+    /// only written by the OS, so suppress the never-read warning for them.
     #[repr(C)]
     #[derive(Default)]
+    #[allow(dead_code)]
     struct ProcessMemoryCounters {
         cb: u32,
         page_fault_count: u32,
@@ -26,6 +28,7 @@ mod imp {
         peak_pagefile_usage: usize,
     }
 
+    #[allow(non_snake_case)] // Win32 export names
     unsafe extern "system" {
         fn GetCurrentProcess() -> isize;
         fn K32GetProcessMemoryInfo(
@@ -50,13 +53,9 @@ mod imp {
 mod imp {
     pub fn process_memory_bytes() -> Option<u64> {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        for line in status.lines() {
-            if let Some(rest) = line.strip_prefix("VmRSS:") {
-                let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
-                return Some(kb * 1024);
-            }
-        }
-        None
+        let rest = status.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
+        let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+        Some(kb * 1024)
     }
 }
 

@@ -63,9 +63,9 @@ impl CountdownTimer {
     /// Remaining time at `now`, accounting for the running anchor.
     pub fn effective_remaining(&self, now: Instant) -> Duration {
         match self.anchor {
-            Some(anchor) if self.running => {
-                self.remaining.saturating_sub(now.saturating_duration_since(anchor))
-            }
+            Some(anchor) if self.running => self
+                .remaining
+                .saturating_sub(now.saturating_duration_since(anchor)),
             _ => self.remaining,
         }
     }
@@ -246,10 +246,7 @@ mod tests {
             timer.tick(t0 + Duration::from_secs(104)),
             TimerTick::Running
         );
-        assert_eq!(
-            timer.tick(t0 + Duration::from_secs(105)),
-            TimerTick::Fired
-        );
+        assert_eq!(timer.tick(t0 + Duration::from_secs(105)), TimerTick::Fired);
     }
 
     #[test]
@@ -294,10 +291,11 @@ mod tests {
             match step % 7 {
                 0 => timer.start(now),
                 1 => timer.pause(now),
-                2 => timer.tick(now),
+                2 | 5 => {
+                    timer.tick(now);
+                }
                 3 => timer.reset(),
                 4 => timer.looping = !timer.looping,
-                5 => timer.tick(now),
                 _ => {
                     timer.pause(now);
                     timer.start(now);

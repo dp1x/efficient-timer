@@ -255,7 +255,10 @@ impl Config {
     /// Atomically persist the config: write a sibling temp file, fsync, rename.
     pub fn save_atomic(&self, path: &Path) -> std::io::Result<()> {
         let parent = path.parent().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "config path has no parent")
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "config path has no parent",
+            )
         })?;
         std::fs::create_dir_all(parent)?;
         let text = self
@@ -285,8 +288,7 @@ mod tests {
 
     #[test]
     fn partial_config_uses_defaults() {
-        let parsed: Config = toml::from_str("display-precision = \"hours-minutes\"\n")
-            .or_else(|_| toml::from_str("display_precision = \"hours-minutes\"\n"))
+        let parsed: Config = toml::from_str("display_precision = \"hours-minutes\"\n")
             .expect("partial config must parse");
         assert_eq!(parsed.display_precision, Precision::HoursMinutes);
         assert_eq!(parsed.ntp, NtpConfig::default());
@@ -316,7 +318,6 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("nested").join("config.toml");
         let mut config = Config::default();
-        config.display_precision = Precision::HoursMinutes;
         config.save_atomic(&path).expect("first save");
         config.world_clocks.push("Asia/Dubai".to_string());
         config.save_atomic(&path).expect("second save");

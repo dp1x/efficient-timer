@@ -42,7 +42,8 @@ impl NtpState {
     }
 }
 
-/// Shift a `SystemTime` by a signed millisecond offset, saturating on underflow.
+/// Shift a `SystemTime` by a signed millisecond offset, falling back to the
+/// original time if the result would be out of range.
 pub fn shift_system_time(time: SystemTime, offset_ms: i64) -> SystemTime {
     if offset_ms >= 0 {
         time + Duration::from_millis(offset_ms.unsigned_abs())
@@ -208,7 +209,9 @@ impl JumpDetector {
         wall: SystemTime,
         threshold: Duration,
     ) -> Option<JumpInfo> {
-        let instant_delta_ms = instant.saturating_duration_since(self.last_instant).as_millis();
+        let instant_delta_ms = instant
+            .saturating_duration_since(self.last_instant)
+            .as_millis();
         let wall_delta_ms = match wall.duration_since(self.last_wall) {
             Ok(delta) => delta.as_millis() as i128,
             Err(err) => -(err.duration().as_millis() as i128),
@@ -216,7 +219,7 @@ impl JumpDetector {
         self.last_instant = instant;
         self.last_wall = wall;
         let info = JumpInfo {
-            wall_delta_ms: wall_delta_ms,
+            wall_delta_ms,
             instant_delta_ms: instant_delta_ms as i128,
         };
         if info.discrepancy_ms().abs() > i128::from(threshold.as_millis() as u64) {
@@ -243,7 +246,12 @@ mod tests {
             SystemTime::UNIX_EPOCH + Duration::from_millis(999_750)
         );
         let tiny = SystemTime::UNIX_EPOCH + Duration::from_millis(10);
-        assert_eq!(shift_system_time(tiny, -100), tiny);
+        assert_eq!(
+            shift_system_time(tiny, -100),
+            SystemTime::UNIX_EPOCH - Duration::from_millis(90)
+        );
+        // Saturates instead of panicking when the shift underflows the clock.
+        assert_eq!(shift_system_time(tiny, i64::MIN), tiny);
     }
 
     #[test]
@@ -252,7 +260,13 @@ mod tests {
         assert_eq!(clock.state(), NtpState::Off);
         clock.begin_sync();
         assert_eq!(clock.state(), NtpState::Syncing);
-        clock.apply(12.6, 21.4, "time.cloudflare.com", Instant::now(), SystemTime::now());
+        clock.apply(
+            12.6,
+            21.4,
+            "time.cloudflare.com",
+            Instant::now(),
+            SystemTime::now(),
+        );
         assert_eq!(clock.state(), NtpState::Synced);
         assert_eq!(clock.offset_ms(), 13);
         assert_eq!(clock.rtt_ms(), 21);
@@ -328,7 +342,11 @@ mod tests {
         assert!(det.check(i1, w1, Duration::from_secs(2)).is_some());
         // Immediately afterwards, no further jump should be reported.
         assert!(det
-            .check(i1 + Duration::from_secs(1), w1 + Duration::from_secs(1), Duration::from_secs(2))
+            .check(
+                i1 + Duration::from_secs(1),
+                w1 + Duration::from_secs(1),
+                Duration::from_secs(2)
+            )
             .is_none());
     }
 }

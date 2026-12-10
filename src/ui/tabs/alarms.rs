@@ -37,12 +37,7 @@ impl Default for AlarmsState {
 }
 
 /// Draw the alarms tab.
-pub fn show(
-    ui: &mut Ui,
-    state: &mut AlarmsState,
-    snapshot: &Snapshot,
-    daemon: &DaemonHandle,
-) {
+pub fn show(ui: &mut Ui, state: &mut AlarmsState, snapshot: &Snapshot, daemon: &DaemonHandle) {
     ui.horizontal(|ui| {
         ui.label("Time");
         ui.add(
@@ -53,7 +48,11 @@ pub fn show(
         ui.label("Label");
         ui.add(TextEdit::singleline(&mut state.label).desired_width(130.0));
         ui.label("Snooze");
-        ui.add(egui::DragValue::new(&mut state.snooze).range(1..=60).suffix(" min"));
+        ui.add(
+            egui::DragValue::new(&mut state.snooze)
+                .range(1..=60)
+                .suffix(" min"),
+        );
         if widgets::button(ui, "Add Alarm").clicked() {
             add_alarm(state, daemon);
         }
@@ -88,7 +87,7 @@ pub fn show(
         }
     });
     if let Some(error) = &state.error {
-        ui.label(RichText::new(error).color(theme::ALERT_BG).small());
+        ui.label(RichText::new(error.as_str()).color(theme::ALERT_BG).small());
     }
     ui.add_space(4.0);
 
@@ -127,7 +126,13 @@ pub fn show(
                     );
                     widgets::cell(ui, &alarm.label, 140.0, false, false);
                     widgets::cell(ui, &repeat_label(&alarm.days), 90.0, false, false);
-                    widgets::cell(ui, &format!("{} min", alarm.snooze_minutes), 55.0, true, false);
+                    widgets::cell(
+                        ui,
+                        &format!("{} min", alarm.snooze_minutes),
+                        55.0,
+                        true,
+                        false,
+                    );
                     let next = match (alarm.snoozed_until, alarm.next_fire) {
                         (Some(snoozed), _) => format!("Snooze {}", snoozed.format("%H:%M")),
                         (None, Some(next)) => format!("{}", next.format("%a %H:%M")),
@@ -220,7 +225,10 @@ pub fn next_alarm_text(snapshot: &Snapshot, now: &DateTime<Local>) -> Option<Str
         .filter(|alarm| alarm.enabled)
         .filter_map(|alarm| alarm.snoozed_until.or(alarm.next_fire))
         .min()?;
-    let delta = next.signed_duration_since(*now).to_std().unwrap_or_default();
+    let delta = next
+        .signed_duration_since(*now)
+        .to_std()
+        .unwrap_or_default();
     Some(format!(
         "Next alarm {} at {} ({})",
         next.format("%a"),

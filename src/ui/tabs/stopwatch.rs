@@ -36,11 +36,7 @@ pub fn show(
                     .color(theme::NAVY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new("HH:MM:SS.mmm")
-                        .small()
-                        .color(theme::SHADOW),
-                );
+                ui.label(RichText::new("HH:MM:SS.mmm").small().color(theme::SHADOW));
             });
         });
     });
@@ -78,7 +74,7 @@ pub fn show(
             ));
         }
         if let Some(feedback) = &state.export_feedback {
-            ui.label(RichText::new(feedback).small().color(theme::OK_GREEN));
+            ui.label(RichText::new(feedback.as_str()).small().color(theme::OK_GREEN));
         }
     });
     ui.add_space(4.0);
@@ -114,8 +110,20 @@ pub fn show(
             };
             ui.horizontal(|ui| {
                 widgets::cell(ui, &lap.index.to_string(), 45.0, true, false);
-                widgets::cell(ui, &format::format_duration(lap.split, true), 95.0, true, false);
-                widgets::cell(ui, &format::format_duration(lap.total, true), 95.0, true, false);
+                widgets::cell(
+                    ui,
+                    &format::format_duration(lap.split, true),
+                    95.0,
+                    true,
+                    false,
+                );
+                widgets::cell(
+                    ui,
+                    &format::format_duration(lap.total, true),
+                    95.0,
+                    true,
+                    false,
+                );
                 widgets::cell_colored(ui, &delta_text, 110.0, true, false, delta_color);
             });
         }

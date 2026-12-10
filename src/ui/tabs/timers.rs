@@ -95,7 +95,7 @@ pub fn show(
         }
     });
     if let Some(error) = &state.error {
-        ui.label(RichText::new(error).color(theme::ALERT_BG).small());
+        ui.label(RichText::new(error.as_str()).color(theme::ALERT_BG).small());
     }
     ui.add_space(4.0);
 
@@ -155,31 +155,24 @@ pub fn show(
                     );
                     let end = if timer.running {
                         let delta = chrono::Duration::from_std(remaining).unwrap_or_default();
-                        format::format_clock(
-                            &(*now_local + delta),
-                            Precision::HoursMinutesSeconds,
-                        )
+                        format::format_clock(&(*now_local + delta), Precision::HoursMinutesSeconds)
                     } else {
                         "--:--:--".to_string()
                     };
                     widgets::cell(ui, &end, 80.0, true, false);
 
-                    if widgets::button(ui, if timer.looping { "Loop" } else { "Alert" }).clicked()
-                    {
+                    if widgets::button(ui, if timer.looping { "Loop" } else { "Alert" }).clicked() {
                         daemon.send(DaemonCommand::TimerToggleLoop(timer.id));
                     }
                     widgets::progress_bar(ui, timer.progress(now), 90.0);
 
-                    let buffer = state
-                        .sound_edits
-                        .entry(timer.id)
-                        .or_insert_with(|| {
-                            timer
-                                .sound
-                                .as_ref()
-                                .map(|path| path.display().to_string())
-                                .unwrap_or_default()
-                        });
+                    let buffer = state.sound_edits.entry(timer.id).or_insert_with(|| {
+                        timer
+                            .sound
+                            .as_ref()
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_default()
+                    });
                     let response = ui.add(
                         TextEdit::singleline(buffer)
                             .desired_width(118.0)

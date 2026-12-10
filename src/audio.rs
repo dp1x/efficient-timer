@@ -107,11 +107,12 @@ impl Worker {
     }
 
     fn play(&mut self) {
+        let sound = self.sound.clone();
         let Some(player) = self.ensure_output() else {
             return;
         };
         player.stop();
-        if !append_sound(player, &self.sound) {
+        if !append_sound(player, &sound) {
             warn!("could not play alert sound");
         }
     }

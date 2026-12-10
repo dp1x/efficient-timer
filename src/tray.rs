@@ -71,6 +71,8 @@ pub fn spawn_tray(ctx: egui::Context) -> TrayHandle {
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 mod native {
+    use std::sync::Arc;
+
     use crossbeam_channel::Sender;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -114,7 +116,7 @@ mod native {
             }
         };
 
-        let _ = MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        let _ = MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let action = match event.id.0.as_str() {
                 "open" => Some(TrayAction::ShowHide),
                 "quick" => Some(TrayAction::QuickTimer),
@@ -127,7 +129,7 @@ mod native {
                 let _ = tx.try_send(action);
                 ctx.request_repaint();
             }
-        }));
+        })));
         Some(tray)
     }
 }

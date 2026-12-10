@@ -27,9 +27,19 @@ pub enum IconKind {
 /// Paint a two-layer 3D bevel border (no fill).
 pub fn bevel_border(painter: &Painter, rect: Rect, raised: bool) {
     let (tl_outer, br_outer, tl_inner, br_inner) = if raised {
-        (theme::HIGHLIGHT, theme::DARK_SHADOW, theme::LIGHT, theme::SHADOW)
+        (
+            theme::HIGHLIGHT,
+            theme::DARK_SHADOW,
+            theme::LIGHT,
+            theme::SHADOW,
+        )
     } else {
-        (theme::DARK_SHADOW, theme::HIGHLIGHT, theme::SHADOW, theme::LIGHT)
+        (
+            theme::DARK_SHADOW,
+            theme::HIGHLIGHT,
+            theme::SHADOW,
+            theme::LIGHT,
+        )
     };
     painter.line_segment(
         [rect.left_top(), rect.right_top()],
@@ -371,20 +381,21 @@ pub fn header_cell(ui: &mut Ui, text: &str, width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 17.0), Sense::hover());
     let painter = ui.painter();
     bevel_filled(painter, rect, true, theme::WINDOW_BG);
-    let galley = painter.layout_no_wrap(
-        text.to_string(),
-        FontId::proportional(12.0),
-        theme::TEXT,
-    );
+    let galley = painter.layout_no_wrap(text.to_string(), FontId::proportional(12.0), theme::TEXT);
     let pos = Pos2::new(rect.left() + 4.0, rect.center().y - galley.size().y / 2.0);
-    painter.with_clip_rect(rect).galley(pos, galley, theme::TEXT);
+    painter
+        .with_clip_rect(rect)
+        .galley(pos, galley, theme::TEXT);
 }
 
 /// Horizontal 1px rule across the available width.
 pub fn rule(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-    ui.painter()
-        .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, theme::SHADOW));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        Stroke::new(1.0, theme::SHADOW),
+    );
 }
 
 /// Classic segmented progress bar.

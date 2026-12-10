@@ -21,7 +21,7 @@ use crate::timing::stopwatch::Stopwatch;
 use crate::timing::timer::{CountdownTimer, TimerTick};
 
 use super::snapshot::{
-    AlertKind, AlertView, AlarmView, ClockView, Snapshot, StopwatchView, TimerView,
+    AlarmView, AlertKind, AlertView, ClockView, Snapshot, StopwatchView, TimerView,
 };
 
 /// A wall-clock discontinuity larger than this is treated as sleep or clock change.
@@ -216,6 +216,14 @@ impl Engine {
         });
     }
 
+    /// Drop alerts whose source was deleted. Returns true when the queue is
+    /// now empty, meaning looping alert audio should stop.
+    fn discard_alerts_for(&mut self, source_id: u64) -> bool {
+        let before = self.alerts.len();
+        self.alerts.retain(|alert| alert.source_id != source_id);
+        self.alerts.len() != before && self.alerts.is_empty()
+    }
+
     /// Advance every time-dependent subsystem.
     pub fn tick(&mut self, now: Instant, wall: SystemTime) -> Vec<Effect> {
         let mut effects = Vec::new();
@@ -353,6 +361,9 @@ impl Engine {
             }
             DaemonCommand::TimerDelete(id) => {
                 self.timers.retain(|timer| timer.id != id);
+                if self.discard_alerts_for(id) {
+                    effects.push(Effect::StopAudio);
+                }
             }
             DaemonCommand::TimerToggleLoop(id) => {
                 if let Some(timer) = self.timer_mut(id) {
@@ -387,6 +398,9 @@ impl Engine {
             }
             DaemonCommand::AlarmDelete(id) => {
                 self.alarms.retain(|alarm| alarm.id != id);
+                if self.discard_alerts_for(id) {
+                    effects.push(Effect::StopAudio);
+                }
             }
             DaemonCommand::StopwatchStart => self.stopwatch.start(now),
             DaemonCommand::StopwatchPause => self.stopwatch.pause(now),
@@ -653,6 +667,12 @@ mod tests {
         }
     }
 
+    fn no_ntp_config() -> Config {
+        let mut config = Config::default();
+        config.ntp.mode = NtpMode::Off;
+        config
+    }
+
     #[test]
     fn timer_lifecycle_through_commands() {
         let mut e = engine(&Config::default());
@@ -681,7 +701,10 @@ mod tests {
         let wall = SystemTime::now();
         e.handle(timer_add(Duration::from_secs(5), true), now, wall);
         let effects = e.tick(now + Duration::from_secs(6), wall + Duration::from_secs(6));
-        assert!(effects.iter().any(|effect| matches!(effect, Effect::PlayAlert { looping: true, .. })));
+        let played = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::PlayAlert { looping: true, .. }));
+        assert!(played);
         assert_eq!(e.alerts().len(), 1);
         e.check_invariants().expect("valid after fire");
         let alert_id = e.alerts()[0].id;
@@ -735,7 +758,8 @@ mod tests {
         };
         e.handle(DaemonCommand::AlarmAdd(spec), now, wall);
         let next = e.alarms()[0].next_fire.expect("scheduled");
-        let delta = (next - Local::now()).to_std().unwrap_or_default() + Duration::from_secs(3600 * 3);
+        let delta = (next - Local::now()).to_std().unwrap_or_default()
+            + Duration::from_secs(3600 * 3);
         let effects = e.tick(now + delta, wall + delta);
         assert!(!effects.iter().any(|effect| matches!(effect, Effect::PlayAlert { .. })));
         assert!(e.alerts().is_empty());
@@ -749,7 +773,8 @@ mod tests {
         let wall = SystemTime::now();
         let effects = e.tick(now + Duration::from_secs(1), wall + Duration::from_secs(3600));
         assert!(effects.iter().any(|effect| matches!(effect, Effect::StartNtp { .. })));
-        assert!(matches!(e.clock().state(), crate::clock::NtpState::Stale | crate::clock::NtpState::Syncing));
+        let state = e.clock().state();
+        assert!(matches!(state, crate::clock::NtpState::Stale | crate::clock::NtpState::Syncing));
     }
 
     #[test]
@@ -829,8 +854,7 @@ mod tests {
             now,
             wall,
         );
-        let mut ntp = NtpConfig::default();
-        ntp.mode = NtpMode::Off;
+        let ntp = no_ntp_config().ntp;
         e.handle(DaemonCommand::NtpApplySettings(ntp), now, wall);
         assert_eq!(e.clock().state(), crate::clock::NtpState::Off);
         assert_eq!(e.clock().offset_ms(), 0);
@@ -957,7 +981,7 @@ mod tests {
 
     #[test]
     fn next_wait_tracks_earliest_deadline() {
-        let mut e = engine(&Config::default());
+        let mut e = engine(&no_ntp_config());
         let now = Instant::now();
         let wall = SystemTime::now();
         e.handle(timer_add(Duration::from_secs(120), true), now, wall);

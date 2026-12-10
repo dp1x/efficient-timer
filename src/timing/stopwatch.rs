@@ -97,7 +97,7 @@ impl Stopwatch {
     /// Delta of `lap` against the fastest split: `(magnitude, is_slower)`.
     pub fn lap_delta(&self, lap: &Lap) -> Option<(Duration, bool)> {
         let fastest = self.fastest_lap()?;
-        if lap.split >= fastest {
+        if lap.split > fastest {
             Some((lap.split - fastest, true))
         } else {
             Some((fastest - lap.split, false))
@@ -131,11 +131,17 @@ mod tests {
         assert_eq!(sw.elapsed(t0), Duration::ZERO);
         sw.start(t0);
         assert!(sw.running());
-        assert_eq!(sw.elapsed(t0 + Duration::from_millis(500)), Duration::from_millis(500));
+        assert_eq!(
+            sw.elapsed(t0 + Duration::from_millis(500)),
+            Duration::from_millis(500)
+        );
         sw.pause(t0 + Duration::from_millis(500));
         assert!(!sw.running());
         // Paused: elapsed frozen.
-        assert_eq!(sw.elapsed(t0 + Duration::from_secs(50)), Duration::from_millis(500));
+        assert_eq!(
+            sw.elapsed(t0 + Duration::from_secs(50)),
+            Duration::from_millis(500)
+        );
         sw.start(t0 + Duration::from_secs(50));
         assert_eq!(
             sw.elapsed(t0 + Duration::from_secs(50) + Duration::from_millis(250)),
@@ -157,7 +163,10 @@ mod tests {
         assert_eq!(lap3.split, Duration::from_secs(3));
         assert_eq!(lap3.total, Duration::from_secs(6));
         let sum: Duration = sw.laps().iter().map(|lap| lap.split).sum();
-        assert_eq!(sum, sw.laps().last().map(|lap| lap.total).unwrap_or_default());
+        assert_eq!(
+            sum,
+            sw.laps().last().map(|lap| lap.total).unwrap_or_default()
+        );
         assert_eq!(sw.fastest_lap(), Some(Duration::from_secs(1)));
         let (delta, slower) = sw.lap_delta(&lap3).expect("delta");
         assert!(slower);

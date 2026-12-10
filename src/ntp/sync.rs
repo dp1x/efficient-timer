@@ -54,12 +54,14 @@ impl NtpSchedule {
     fn base_interval(&self) -> Duration {
         match self.config.mode {
             NtpMode::Off => Duration::ZERO,
-            NtpMode::SemiAutomatic => {
-                Duration::from_secs(self.config.semi_interval_minutes.max(1) * 60).max(MIN_INTERVAL)
-            }
-            NtpMode::Automatic => {
-                Duration::from_secs(self.config.auto_interval_minutes.max(1) * 60).max(MIN_INTERVAL)
-            }
+            NtpMode::SemiAutomatic => Duration::from_secs(
+                self.config.semi_interval_minutes.max(1).saturating_mul(60),
+            )
+            .max(MIN_INTERVAL),
+            NtpMode::Automatic => Duration::from_secs(
+                self.config.auto_interval_minutes.max(1).saturating_mul(60),
+            )
+            .max(MIN_INTERVAL),
         }
     }
 

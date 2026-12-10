@@ -51,7 +51,7 @@ pub fn show(ui: &mut Ui, state: &mut QuickBarState, daemon: &DaemonHandle, activ
             } else {
                 theme::OK_GREEN
             };
-            ui.label(RichText::new(&feedback.text).size(11.0).color(color));
+            ui.label(RichText::new(feedback.text.as_str()).size(11.0).color(color));
         }
         None => {
             ui.label(
@@ -125,8 +125,8 @@ fn zone_preview(from: &CityEntry, to: &CityEntry) -> Option<String> {
     let now = Utc::now();
     let from_local = now.with_timezone(&from_tz);
     let to_local = now.with_timezone(&to_tz);
-    let diff_secs = to_local.offset().fix().local_minus_utc()
-        - from_local.offset().fix().local_minus_utc();
+    let diff_secs =
+        to_local.offset().fix().local_minus_utc() - from_local.offset().fix().local_minus_utc();
     let sign = if diff_secs < 0 { '-' } else { '+' };
     let abs = diff_secs.unsigned_abs();
     Some(format!(
