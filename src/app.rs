@@ -360,13 +360,17 @@ impl eframe::App for EfficientTimerApp {
                 .show(&ctx, |ui| {
                     ui.label(egui::RichText::new("Efficient Timer").strong().size(16.0));
                     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                    ui.label("Tactical desktop clock, alarm, timer, stopwatch and world clock suite.");
+                    ui.label(
+                        "Tactical desktop clock, alarm, timer, stopwatch and world clock suite.",
+                    );
                     ui.label("Native Rust | eframe + egui (glow) | RFC 4330 SNTP | no telemetry");
                     ui.add_space(4.0);
                     ui.label(
-                        egui::RichText::new("MIT licensed - https://github.com/dp1x/efficient-timer")
-                            .small()
-                            .color(theme::SHADOW),
+                        egui::RichText::new(
+                            "MIT licensed - https://github.com/dp1x/efficient-timer",
+                        )
+                        .small()
+                        .color(theme::SHADOW),
                     );
                 });
         }
