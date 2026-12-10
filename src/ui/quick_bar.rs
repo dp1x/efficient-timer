@@ -51,7 +51,11 @@ pub fn show(ui: &mut Ui, state: &mut QuickBarState, daemon: &DaemonHandle, activ
             } else {
                 theme::OK_GREEN
             };
-            ui.label(RichText::new(feedback.text.as_str()).size(11.0).color(color));
+            ui.label(
+                RichText::new(feedback.text.as_str())
+                    .size(11.0)
+                    .color(color),
+            );
         }
         None => {
             ui.label(
@@ -160,6 +164,9 @@ mod tests {
         let from = lookup_city("london").expect("london");
         let to = lookup_city("nyc").expect("nyc");
         let text = zone_preview(from, to).expect("preview");
-        assert!(text.contains("-5h 00m") || text.contains("-4h 00m"), "unexpected: {text}");
+        assert!(
+            text.contains("-5h 00m") || text.contains("-4h 00m"),
+            "unexpected: {text}"
+        );
     }
 }

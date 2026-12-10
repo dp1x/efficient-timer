@@ -503,11 +503,20 @@ impl Engine {
                 continue;
             }
             if let Some(snooze) = alarm.snoozed_until {
-                consider(snooze.signed_duration_since(now_local).to_std().unwrap_or_default());
+                consider(
+                    snooze
+                        .signed_duration_since(now_local)
+                        .to_std()
+                        .unwrap_or_default(),
+                );
                 continue;
             }
             if let Some(next) = alarm.next_fire {
-                consider(next.signed_duration_since(now_local).to_std().unwrap_or_default());
+                consider(
+                    next.signed_duration_since(now_local)
+                        .to_std()
+                        .unwrap_or_default(),
+                );
             }
         }
         if let Some(due) = self.schedule.due_in(now) {
@@ -682,12 +691,24 @@ mod tests {
         e.check_invariants().expect("valid after add");
         let id = e.timers()[0].id;
         assert!(e.timers()[0].running);
-        e.handle(DaemonCommand::TimerPause(id), now + Duration::from_secs(10), wall);
+        e.handle(
+            DaemonCommand::TimerPause(id),
+            now + Duration::from_secs(10),
+            wall,
+        );
         e.check_invariants().expect("valid after pause");
         assert_eq!(e.timers()[0].remaining, Duration::from_secs(50));
-        e.handle(DaemonCommand::TimerStart(id), now + Duration::from_secs(20), wall);
+        e.handle(
+            DaemonCommand::TimerStart(id),
+            now + Duration::from_secs(20),
+            wall,
+        );
         e.check_invariants().expect("valid after resume");
-        e.handle(DaemonCommand::TimerReset(id), now + Duration::from_secs(21), wall);
+        e.handle(
+            DaemonCommand::TimerReset(id),
+            now + Duration::from_secs(21),
+            wall,
+        );
         e.check_invariants().expect("valid after reset");
         assert_eq!(e.timers()[0].remaining, Duration::from_secs(60));
         e.handle(DaemonCommand::TimerDelete(id), now, wall);
@@ -732,11 +753,15 @@ mod tests {
         let next = e.alarms()[0].next_fire.expect("scheduled");
         let delta = (next - Local::now()).to_std().unwrap_or_default() + Duration::from_secs(1);
         let effects = e.tick(now + delta, wall + delta);
-        assert!(effects.iter().any(|effect| matches!(effect, Effect::PlayAlert { .. })));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::PlayAlert { .. })));
         assert_eq!(e.alerts().len(), 1);
         // Same instant again must not double-fire.
         let effects = e.tick(now + delta, wall + delta);
-        assert!(!effects.iter().any(|effect| matches!(effect, Effect::PlayAlert { .. })));
+        assert!(!effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::PlayAlert { .. })));
         assert_eq!(e.alerts().len(), 1);
         e.check_invariants().expect("valid after alarm");
     }
@@ -758,10 +783,12 @@ mod tests {
         };
         e.handle(DaemonCommand::AlarmAdd(spec), now, wall);
         let next = e.alarms()[0].next_fire.expect("scheduled");
-        let delta = (next - Local::now()).to_std().unwrap_or_default()
-            + Duration::from_secs(3600 * 3);
+        let delta =
+            (next - Local::now()).to_std().unwrap_or_default() + Duration::from_secs(3600 * 3);
         let effects = e.tick(now + delta, wall + delta);
-        assert!(!effects.iter().any(|effect| matches!(effect, Effect::PlayAlert { .. })));
+        assert!(!effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::PlayAlert { .. })));
         assert!(e.alerts().is_empty());
         assert!(e.alarms()[0].next_fire.expect("rescheduled") > next);
     }
@@ -771,10 +798,18 @@ mod tests {
         let mut e = engine(&Config::default());
         let now = Instant::now();
         let wall = SystemTime::now();
-        let effects = e.tick(now + Duration::from_secs(1), wall + Duration::from_secs(3600));
-        assert!(effects.iter().any(|effect| matches!(effect, Effect::StartNtp { .. })));
+        let effects = e.tick(
+            now + Duration::from_secs(1),
+            wall + Duration::from_secs(3600),
+        );
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::StartNtp { .. })));
         let state = e.clock().state();
-        assert!(matches!(state, crate::clock::NtpState::Stale | crate::clock::NtpState::Syncing));
+        assert!(matches!(
+            state,
+            crate::clock::NtpState::Stale | crate::clock::NtpState::Syncing
+        ));
     }
 
     #[test]
@@ -870,7 +905,11 @@ mod tests {
         e.tick(now + Duration::from_secs(2), wall + Duration::from_secs(2));
         assert_eq!(e.alerts().len(), 1);
         let alert_id = e.alerts()[0].id;
-        e.handle(DaemonCommand::AlertSnooze(alert_id), now + Duration::from_secs(2), wall);
+        e.handle(
+            DaemonCommand::AlertSnooze(alert_id),
+            now + Duration::from_secs(2),
+            wall,
+        );
         assert!(e.alerts().is_empty());
         assert!(e.timers()[0].running);
         assert_eq!(e.timers()[0].remaining, SNOOZE);
@@ -884,12 +923,24 @@ mod tests {
         let wall = SystemTime::now();
         e.handle(DaemonCommand::StopwatchStart, now, wall);
         assert!(e.stopwatch_running());
-        e.handle(DaemonCommand::StopwatchLap, now + Duration::from_secs(1), wall);
-        e.handle(DaemonCommand::StopwatchLap, now + Duration::from_secs(3), wall);
+        e.handle(
+            DaemonCommand::StopwatchLap,
+            now + Duration::from_secs(1),
+            wall,
+        );
+        e.handle(
+            DaemonCommand::StopwatchLap,
+            now + Duration::from_secs(3),
+            wall,
+        );
         let snapshot = e.snapshot(now + Duration::from_secs(3));
         assert_eq!(snapshot.stopwatch.laps.len(), 2);
         assert_eq!(snapshot.stopwatch.laps[1].split, Duration::from_secs(2));
-        e.handle(DaemonCommand::StopwatchPause, now + Duration::from_secs(4), wall);
+        e.handle(
+            DaemonCommand::StopwatchPause,
+            now + Duration::from_secs(4),
+            wall,
+        );
         assert!(!e.stopwatch_running());
         e.handle(DaemonCommand::StopwatchReset, now, wall);
         assert!(e.snapshot(now).stopwatch.laps.is_empty());
@@ -903,7 +954,10 @@ mod tests {
         e.handle(timer_add(Duration::from_secs(60), true), now, wall);
         let snapshot = e.snapshot(now + Duration::from_secs(10));
         let view = &snapshot.timers[0];
-        assert_eq!(view.remaining(now + Duration::from_secs(10)), Duration::from_secs(50));
+        assert_eq!(
+            view.remaining(now + Duration::from_secs(10)),
+            Duration::from_secs(50)
+        );
         assert!((view.progress(now + Duration::from_secs(30)) - 0.5).abs() < 0.01);
         assert_eq!(
             view.remaining(now + Duration::from_secs(90)),
@@ -929,19 +983,24 @@ mod tests {
                 1 => e
                     .timers()
                     .first()
-                    .map_or(DaemonCommand::StopwatchStart, |t| DaemonCommand::TimerStart(t.id)),
+                    .map_or(DaemonCommand::StopwatchStart, |t| {
+                        DaemonCommand::TimerStart(t.id)
+                    }),
                 2 => e
                     .timers()
                     .first()
-                    .map_or(DaemonCommand::StopwatchPause, |t| DaemonCommand::TimerPause(t.id)),
-                3 => e
-                    .timers()
-                    .first()
-                    .map_or(DaemonCommand::StopwatchLap, |t| DaemonCommand::TimerReset(t.id)),
+                    .map_or(DaemonCommand::StopwatchPause, |t| {
+                        DaemonCommand::TimerPause(t.id)
+                    }),
+                3 => e.timers().first().map_or(DaemonCommand::StopwatchLap, |t| {
+                    DaemonCommand::TimerReset(t.id)
+                }),
                 4 => e
                     .timers()
                     .first()
-                    .map_or(DaemonCommand::StopwatchReset, |t| DaemonCommand::TimerDelete(t.id)),
+                    .map_or(DaemonCommand::StopwatchReset, |t| {
+                        DaemonCommand::TimerDelete(t.id)
+                    }),
                 5 => DaemonCommand::StopwatchStart,
                 6 => DaemonCommand::StopwatchLap,
                 7 => DaemonCommand::StopwatchPause,
@@ -960,7 +1019,9 @@ mod tests {
                 9 => e
                     .alerts()
                     .first()
-                    .map_or(DaemonCommand::AlertDismissAll, |a| DaemonCommand::AlertDismiss(a.id)),
+                    .map_or(DaemonCommand::AlertDismissAll, |a| {
+                        DaemonCommand::AlertDismiss(a.id)
+                    }),
                 10 => e
                     .alarms()
                     .first()
@@ -972,7 +1033,8 @@ mod tests {
             let effects = e.handle(command, now, wall);
             drop(effects);
             e.tick(now, wall);
-            e.check_invariants().unwrap_or_else(|err| panic!("step {step}: {err}"));
+            e.check_invariants()
+                .unwrap_or_else(|err| panic!("step {step}: {err}"));
         }
         // Every alert must still reference a live source.
         e.handle(DaemonCommand::AlertDismissAll, now, wall);

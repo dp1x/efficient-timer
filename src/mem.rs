@@ -53,7 +53,9 @@ mod imp {
 mod imp {
     pub fn process_memory_bytes() -> Option<u64> {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        let rest = status.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
+        let rest = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))?;
         let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
         Some(kb * 1024)
     }

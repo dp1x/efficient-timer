@@ -56,8 +56,9 @@ impl TimerView {
     pub fn remaining(&self, now: Instant) -> Duration {
         let base = Duration::from_millis(self.remaining_ms);
         match self.anchor {
-            Some(anchor) if self.running => base
-                .saturating_sub(now.saturating_duration_since(anchor)),
+            Some(anchor) if self.running => {
+                base.saturating_sub(now.saturating_duration_since(anchor))
+            }
             _ => base,
         }
     }

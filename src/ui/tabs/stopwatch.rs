@@ -74,7 +74,11 @@ pub fn show(
             ));
         }
         if let Some(feedback) = &state.export_feedback {
-            ui.label(RichText::new(feedback.as_str()).small().color(theme::OK_GREEN));
+            ui.label(
+                RichText::new(feedback.as_str())
+                    .small()
+                    .color(theme::OK_GREEN),
+            );
         }
     });
     ui.add_space(4.0);
