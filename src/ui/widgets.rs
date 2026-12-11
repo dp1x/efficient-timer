@@ -67,6 +67,8 @@ pub mod probe {
         pub rect: Rect,
         /// Width of the text the widget must display (inputs, cells, headers).
         pub content_width: Option<f32>,
+        /// Logical UI scope (shell region or scrollable pane) the widget was drawn in.
+        pub scope: &'static str,
     }
 
     #[cfg(test)]
@@ -78,6 +80,24 @@ pub mod probe {
     thread_local! {
         static ENTRIES: std::cell::RefCell<Map> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
         static NEXT_SLOT: std::cell::RefCell<std::collections::BTreeMap<Kind, u32>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+        static CURRENT_SCOPE: std::cell::RefCell<&'static str> = const { std::cell::RefCell::new("root") };
+    }
+
+    /// Run `add` with every recorded widget tagged as belonging to `scope`.
+    /// In production this simply calls `add`.
+    pub fn with_scope<R>(scope: &'static str, add: impl FnOnce() -> R) -> R {
+        #[cfg(test)]
+        {
+            let previous = CURRENT_SCOPE.with(|current| current.replace(scope));
+            let result = add();
+            CURRENT_SCOPE.with(|current| current.set(previous));
+            result
+        }
+        #[cfg(not(test))]
+        {
+            let _ = scope;
+            add()
+        }
     }
 
     /// Must be called at the top of every headless pass.
@@ -107,12 +127,16 @@ pub mod probe {
     /// Record a widget rectangle.
     pub fn record(kind: Kind, rect: Rect) {
         #[cfg(test)]
-        insert(Entry {
-            kind,
-            slot: next_slot(kind),
-            rect,
-            content_width: None,
-        });
+        {
+            let scope = CURRENT_SCOPE.with(|current| *current.borrow());
+            insert(Entry {
+                kind,
+                slot: next_slot(kind),
+                rect,
+                content_width: None,
+                scope,
+            });
+        }
         #[cfg(not(test))]
         {
             let _ = (kind, rect);
@@ -122,12 +146,16 @@ pub mod probe {
     /// Record a widget rectangle together with the width of its text content.
     pub fn record_with_content(kind: Kind, rect: Rect, content_width: f32) {
         #[cfg(test)]
-        insert(Entry {
-            kind,
-            slot: next_slot(kind),
-            rect,
-            content_width: Some(content_width),
-        });
+        {
+            let scope = CURRENT_SCOPE.with(|current| *current.borrow());
+            insert(Entry {
+                kind,
+                slot: next_slot(kind),
+                rect,
+                content_width: Some(content_width),
+                scope,
+            });
+        }
         #[cfg(not(test))]
         {
             let _ = (kind, rect, content_width);

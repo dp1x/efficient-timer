@@ -29,13 +29,15 @@ pub fn show(
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                display_group(ui, config);
-                ui.add_space(5.0);
-                ntp_group(ui, config, snapshot, sink);
-                ui.add_space(5.0);
-                alerts_group(ui, sink);
-                ui.add_space(5.0);
-                window_group(ui, config);
+                widgets::probe::with_scope("settings-scroll", || {
+                    display_group(ui, config);
+                    ui.add_space(5.0);
+                    ntp_group(ui, config, snapshot, sink);
+                    ui.add_space(5.0);
+                    alerts_group(ui, sink);
+                    ui.add_space(5.0);
+                    window_group(ui, config);
+                });
             });
     });
 }

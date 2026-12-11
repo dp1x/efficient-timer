@@ -202,27 +202,31 @@ fn run_case(tab: Tab, size: Vec2) -> CaseResult {
                         .inner_margin(egui::Margin::same(2)),
                 )
                 .show(ui, |ui| {
-                    let title = format!("Efficient Timer v{}", env!("CARGO_PKG_VERSION"));
-                    let _bar = widgets::titlebar(ui, &title, true);
-                    menu_bar_replica(ui);
-                    widgets::etched_divider(ui);
-                    ui.add_space(2.0);
-                    header::show(
-                        ui,
-                        &snapshot,
-                        &now_local,
-                        config.display_precision,
-                        &sink,
-                        &mut quick,
-                        &mut active,
-                    );
+                    probe::with_scope("top", || {
+                        let title = format!("Efficient Timer v{}", env!("CARGO_PKG_VERSION"));
+                        let _bar = widgets::titlebar(ui, &title, true);
+                        menu_bar_replica(ui);
+                        widgets::etched_divider(ui);
+                        ui.add_space(2.0);
+                        header::show(
+                            ui,
+                            &snapshot,
+                            &now_local,
+                            config.display_precision,
+                            &sink,
+                            &mut quick,
+                            &mut active,
+                        );
+                    });
                 })
                 .response
                 .rect;
             status_panel = egui::Panel::bottom("status_bar")
                 .frame(egui::Frame::new().fill(theme::FACE))
                 .show(ui, |ui| {
-                    status_bar::show(ui, &snapshot, Some(memory), &now_local);
+                    probe::with_scope("status", || {
+                        status_bar::show(ui, &snapshot, Some(memory), &now_local);
+                    });
                 })
                 .response
                 .rect;
@@ -234,6 +238,7 @@ fn run_case(tab: Tab, size: Vec2) -> CaseResult {
                         .inner_margin(egui::Margin::same(3)),
                 )
                 .show(ui, |ui| {
+                    probe::with_scope("central", || {
                     let labels: Vec<&str> = Tab::ALL.iter().map(|item| item.label()).collect();
                     let active_index = Tab::ALL.iter().position(|item| *item == tab).unwrap_or(0);
                     let strip = widgets::tab_strip(ui, &labels, active_index);
@@ -260,6 +265,7 @@ fn run_case(tab: Tab, size: Vec2) -> CaseResult {
                         }
                     });
                     strip.paint_selected(ui.painter());
+                    });
                 })
                 .response
                 .rect;
@@ -341,15 +347,9 @@ fn assert_layout(tab: Tab, size: Vec2) {
     }
 
     // (b) Leaf widgets never overlap on the same row. Only leaves in the same
-    // shell region are compared: scrolled-off content in the Settings
-    // ScrollArea is logically laid out below the viewport (and clipped at
-    // runtime), so it may share coordinates with the status bar.
-    let containers = [case.top_panel, case.central, case.status_panel];
-    let region_of = |rect: Rect| -> Option<usize> {
-        containers
-            .iter()
-            .position(|container| container.expand(1.0).contains_rect(rect))
-    };
+    // logical UI scope are compared: scrolled-off content in the Settings
+    // ScrollArea is laid out below its viewport (and clipped at runtime), so it
+    // may share screen coordinates with the status bar.
     let leaves: Vec<Entry> = entries
         .iter()
         .filter(|entry| LEAF_KINDS.contains(&entry.kind))
@@ -357,7 +357,7 @@ fn assert_layout(tab: Tab, size: Vec2) {
         .collect();
     for (index, a) in leaves.iter().enumerate() {
         for b in &leaves[index + 1..] {
-            if region_of(a.rect) != region_of(b.rect) {
+            if a.scope != b.scope {
                 continue;
             }
             if same_row(a.rect, b.rect) {
