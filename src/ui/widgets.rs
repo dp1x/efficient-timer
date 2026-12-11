@@ -90,7 +90,9 @@ pub mod probe {
         {
             let previous = CURRENT_SCOPE.with(|current| current.replace(scope));
             let result = add();
-            CURRENT_SCOPE.with(|current| current.set(previous));
+            CURRENT_SCOPE.with(|current| {
+                current.replace(previous);
+            });
             result
         }
         #[cfg(not(test))]
