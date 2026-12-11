@@ -340,7 +340,16 @@ fn assert_layout(tab: Tab, size: Vec2) {
         }
     }
 
-    // (b) Leaf widgets never overlap on the same row.
+    // (b) Leaf widgets never overlap on the same row. Only leaves in the same
+    // shell region are compared: scrolled-off content in the Settings
+    // ScrollArea is logically laid out below the viewport (and clipped at
+    // runtime), so it may share coordinates with the status bar.
+    let containers = [case.top_panel, case.central, case.status_panel];
+    let region_of = |rect: Rect| -> Option<usize> {
+        containers
+            .iter()
+            .position(|container| container.expand(1.0).contains_rect(rect))
+    };
     let leaves: Vec<Entry> = entries
         .iter()
         .filter(|entry| LEAF_KINDS.contains(&entry.kind))
@@ -348,6 +357,9 @@ fn assert_layout(tab: Tab, size: Vec2) {
         .collect();
     for (index, a) in leaves.iter().enumerate() {
         for b in &leaves[index + 1..] {
+            if region_of(a.rect) != region_of(b.rect) {
+                continue;
+            }
             if same_row(a.rect, b.rect) {
                 assert!(
                     !overlaps(a.rect, b.rect),
