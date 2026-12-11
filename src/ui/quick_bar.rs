@@ -51,7 +51,7 @@ pub fn show(ui: &mut Ui, state: &mut QuickBarState, daemon: &DaemonHandle, activ
             let color = if feedback.error {
                 theme::LED_RED
             } else {
-                theme::OK_GREEN_SHADED
+                theme::OK_GREEN
             };
             ui.label(RichText::new(&feedback.text).size(10.0).color(color));
         }

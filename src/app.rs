@@ -492,7 +492,7 @@ fn menu_bar(ui: &mut Ui, app: &mut EfficientTimerApp) {
 fn resize_handles(ui: &mut Ui) {
     use egui::{CursorIcon, Id, Pos2, Rect, ResizeDirection, Sense};
 
-    let screen = ui.ctx().screen_rect();
+    let screen = ui.ctx().content_rect();
     const T: f32 = 5.0;
     let (l, r, t, b) = (screen.left(), screen.right(), screen.top(), screen.bottom());
     let zones: [(ResizeDirection, Rect, CursorIcon); 8] = [
@@ -538,7 +538,7 @@ fn resize_handles(ui: &mut Ui) {
         ),
     ];
     for (index, (direction, rect, cursor)) in zones.into_iter().enumerate() {
-        let response = ui.interact(rect, Id::new(("resize-edge", index)), Sense::drag());
+        let response = ui.interact(rect, Id::unique(("resize-edge", index)), Sense::drag());
         if response.hovered() {
             ui.ctx().set_cursor_icon(cursor);
         }
