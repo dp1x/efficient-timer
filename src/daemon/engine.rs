@@ -906,7 +906,10 @@ mod tests {
         assert!(e.ntp_in_flight());
         assert_eq!(e.clock().state(), crate::clock::NtpState::Syncing);
         // No result ever arrives: the in-flight guard must reset the state.
-        e.tick(now + Duration::from_secs(20), wall + Duration::from_secs(20));
+        e.tick(
+            now + Duration::from_secs(20),
+            wall + Duration::from_secs(20),
+        );
         assert!(!e.ntp_in_flight());
         assert_ne!(e.clock().state(), crate::clock::NtpState::Syncing);
         assert!(e.clock().last_error().is_some());

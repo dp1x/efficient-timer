@@ -63,8 +63,8 @@ pub fn show(
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let ntp_enabled = snapshot.clock.state != NtpState::Off
-                    || snapshot.clock.offset_ms != 0;
+                let ntp_enabled =
+                    snapshot.clock.state != NtpState::Off || snapshot.clock.offset_ms != 0;
                 let sync = widgets::button_enabled(ui, "Sync", true);
                 let sync = if ntp_enabled {
                     sync
@@ -75,8 +75,11 @@ pub fn show(
                     daemon.send(DaemonCommand::NtpSyncNow);
                 }
                 let (led_color, text) = ntp_readout(snapshot);
-                let response =
-                    ui.label(RichText::new(text).font(theme::mono_font(10.0)).color(theme::BLACK));
+                let response = ui.label(
+                    RichText::new(text)
+                        .font(theme::mono_font(10.0))
+                        .color(theme::BLACK),
+                );
                 let mut tooltip = String::from("NTP time synchronization");
                 if let Some(server) = &snapshot.clock.server {
                     tooltip = format!("Server: {server}");

@@ -39,7 +39,8 @@ pub fn show(ui: &mut Ui, state: &mut QuickBarState, daemon: &DaemonHandle, activ
                 .font(egui::TextStyle::Monospace),
         );
         let run = widgets::button(ui, "Run");
-        let submitted = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        let submitted =
+            response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
         if run.clicked() || submitted {
             execute(state, daemon, active_tab);
             response.request_focus();
@@ -56,11 +57,9 @@ pub fn show(ui: &mut Ui, state: &mut QuickBarState, daemon: &DaemonHandle, activ
         }
         None => {
             ui.label(
-                RichText::new(
-                    "Duration = timer, HH:MM = alarm, 'city to city' = offset preview",
-                )
-                .size(10.0)
-                .color(theme::TEXT_MUTED),
+                RichText::new("Duration = timer, HH:MM = alarm, 'city to city' = offset preview")
+                    .size(10.0)
+                    .color(theme::TEXT_MUTED),
             );
         }
     }
@@ -128,8 +127,8 @@ fn zone_preview(from: &CityEntry, to: &CityEntry) -> Option<String> {
     let now = Utc::now();
     let from_local = now.with_timezone(&from_tz);
     let to_local = now.with_timezone(&to_tz);
-    let diff_secs = to_local.offset().fix().local_minus_utc()
-        - from_local.offset().fix().local_minus_utc();
+    let diff_secs =
+        to_local.offset().fix().local_minus_utc() - from_local.offset().fix().local_minus_utc();
     let sign = if diff_secs < 0 { '-' } else { '+' };
     let abs = diff_secs.unsigned_abs();
     Some(format!(

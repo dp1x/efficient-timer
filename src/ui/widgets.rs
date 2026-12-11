@@ -126,10 +126,7 @@ pub fn radio(ui: &mut Ui, selected: bool, label: &str) -> Response {
         if selected {
             painter.circle_filled(center, 2.5, theme::NAVY);
         }
-        let pos = Pos2::new(
-            rect.left() + 17.0,
-            rect.center().y - galley.size().y / 2.0,
-        );
+        let pos = Pos2::new(rect.left() + 17.0, rect.center().y - galley.size().y / 2.0);
         painter.galley(pos, galley, theme::BLACK);
     }
     response
@@ -153,19 +150,10 @@ pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
         if *value {
             let stroke = Stroke::new(1.5, theme::NAVY);
             let p = box_rect.center();
-            painter.line_segment(
-                [p + Vec2::new(-3.5, 0.0), p + Vec2::new(-1.0, 3.0)],
-                stroke,
-            );
-            painter.line_segment(
-                [p + Vec2::new(-1.0, 3.0), p + Vec2::new(3.5, -3.0)],
-                stroke,
-            );
+            painter.line_segment([p + Vec2::new(-3.5, 0.0), p + Vec2::new(-1.0, 3.0)], stroke);
+            painter.line_segment([p + Vec2::new(-1.0, 3.0), p + Vec2::new(3.5, -3.0)], stroke);
         }
-        let pos = Pos2::new(
-            rect.left() + 17.0,
-            rect.center().y - galley.size().y / 2.0,
-        );
+        let pos = Pos2::new(rect.left() + 17.0, rect.center().y - galley.size().y / 2.0);
         painter.galley(pos, galley, theme::BLACK);
     }
     response
@@ -185,7 +173,11 @@ pub fn toggle_button(ui: &mut Ui, label: &str, selected: bool) -> Response {
         } else {
             Vec2::ZERO
         };
-        painter.galley(rect.center() - galley.size() / 2.0 + offset, galley, theme::BLACK);
+        painter.galley(
+            rect.center() - galley.size() / 2.0 + offset,
+            galley,
+            theme::BLACK,
+        );
     }
     response
 }
@@ -205,11 +197,7 @@ pub fn icon_button(ui: &mut Ui, icon: IconKind, enabled: bool, tooltip: &str) ->
         let pressed = enabled && response.is_pointer_button_down_on();
         let painter = ui.painter();
         theme::paint_raised_bevel(painter, rect, pressed);
-        let color = if enabled {
-            theme::BLACK
-        } else {
-            theme::SHADOW
-        };
+        let color = if enabled { theme::BLACK } else { theme::SHADOW };
         let offset = if pressed {
             Vec2::new(1.0, 1.0)
         } else {
@@ -412,7 +400,8 @@ pub fn tab_strip(ui: &mut Ui, labels: &[&str], selected: usize) -> TabStripResul
     }
 
     let mut selected_rect = Rect::NOTHING;
-    let mut selected_galley = painter.layout_no_wrap(String::new(), theme::ui_font(12.0), theme::BLACK);
+    let mut selected_galley =
+        painter.layout_no_wrap(String::new(), theme::ui_font(12.0), theme::BLACK);
     for (index, tab_rect, galley) in &entries {
         if *index != selected {
             continue;
@@ -448,12 +437,14 @@ pub fn raised_body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// Etched group box with a title sitting on the top border. Expands to the
 /// available width.
 pub fn group_box<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let frame = egui::Frame::new().fill(theme::FACE).inner_margin(egui::Margin {
-        left: 6,
-        right: 6,
-        top: 13,
-        bottom: 6,
-    });
+    let frame = egui::Frame::new()
+        .fill(theme::FACE)
+        .inner_margin(egui::Margin {
+            left: 6,
+            right: 6,
+            top: 13,
+            bottom: 6,
+        });
     let inner = frame.show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         add(ui)
@@ -575,11 +566,14 @@ pub fn led(ui: &mut Ui, color: Color32) {
 
 /// 1px etched horizontal divider (`#808080` over `#FFFFFF`).
 pub fn etched_divider(ui: &mut Ui) {
-    let (rect, _) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), Sense::hover());
     let painter = ui.painter();
     painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, theme::SHADOW));
-    painter.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(1.0, theme::HIGHLIGHT));
+    painter.hline(
+        rect.x_range(),
+        rect.top() + 1.0,
+        Stroke::new(1.0, theme::HIGHLIGHT),
+    );
 }
 
 /// Content-sized sunken status pane.
@@ -645,8 +639,7 @@ pub struct TitlebarResponse {
 /// Classic gradient titlebar with clock glyph, bold title and 3D buttons.
 pub fn titlebar(ui: &mut Ui, title: &str, focused: bool) -> TitlebarResponse {
     let width = ui.available_width();
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click_and_drag());
     let painter = ui.painter();
     theme::paint_titlebar_gradient(painter, rect, focused);
     theme::paint_clock_glyph(
@@ -654,11 +647,8 @@ pub fn titlebar(ui: &mut Ui, title: &str, focused: bool) -> TitlebarResponse {
         Pos2::new(rect.left() + 10.0, rect.center().y),
         theme::HIGHLIGHT,
     );
-    let galley = painter.layout_no_wrap(
-        title.to_string(),
-        theme::bold_font(11.0),
-        theme::HIGHLIGHT,
-    );
+    let galley =
+        painter.layout_no_wrap(title.to_string(), theme::bold_font(11.0), theme::HIGHLIGHT);
     painter.galley(
         Pos2::new(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0),
         galley,
@@ -719,13 +709,18 @@ fn titlebar_button(ui: &mut Ui, kind: TitlebarButton) -> Response {
     let stroke = Stroke::new(1.0, theme::BLACK);
     match kind {
         TitlebarButton::Minimize => {
-            painter.hline(Rangef::new(center.x - 4.0, center.x + 4.0), center.y + 3.0, stroke);
+            painter.hline(
+                Rangef::new(center.x - 4.0, center.x + 4.0),
+                center.y + 3.0,
+                stroke,
+            );
         }
         TitlebarButton::Maximize(maximized) => {
             if maximized {
                 let back =
                     Rect::from_center_size(center + Vec2::new(1.5, -1.5), Vec2::new(7.0, 6.0));
-                let front = Rect::from_center_size(center + Vec2::new(-1.0, 0.5), Vec2::new(7.0, 6.0));
+                let front =
+                    Rect::from_center_size(center + Vec2::new(-1.0, 0.5), Vec2::new(7.0, 6.0));
                 painter.rect_stroke(back, CornerRadius::ZERO, stroke, StrokeKind::Inside);
                 painter.rect_stroke(front, CornerRadius::ZERO, stroke, StrokeKind::Inside);
             } else {
@@ -736,17 +731,11 @@ fn titlebar_button(ui: &mut Ui, kind: TitlebarButton) -> Response {
         }
         TitlebarButton::Close => {
             painter.line_segment(
-                [
-                    center + Vec2::new(-3.5, -3.0),
-                    center + Vec2::new(3.5, 3.0),
-                ],
+                [center + Vec2::new(-3.5, -3.0), center + Vec2::new(3.5, 3.0)],
                 stroke,
             );
             painter.line_segment(
-                [
-                    center + Vec2::new(3.5, -3.0),
-                    center + Vec2::new(-3.5, 3.0),
-                ],
+                [center + Vec2::new(3.5, -3.0), center + Vec2::new(-3.5, 3.0)],
                 stroke,
             );
         }

@@ -223,7 +223,10 @@ fn sync_status(snapshot: &Snapshot) -> String {
         parts.push(format!("Server: {server}"));
     }
     if clock.state.has_offset() {
-        parts.push(format!("Offset: {}", format::format_offset_ms(clock.offset_ms)));
+        parts.push(format!(
+            "Offset: {}",
+            format::format_offset_ms(clock.offset_ms)
+        ));
         parts.push(format!("RTT: {} ms", clock.rtt_ms));
     }
     if let Some(last) = clock.last_sync_wall {

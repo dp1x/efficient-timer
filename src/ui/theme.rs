@@ -206,8 +206,16 @@ pub fn paint_raised_bevel(painter: &Painter, rect: Rect, pressed: bool) {
     let inner = rect.shrink(1.0);
     painter.hline(inner.x_range(), inner.top(), Stroke::new(1.0, tl_inner));
     painter.vline(inner.left(), inner.y_range(), Stroke::new(1.0, tl_inner));
-    painter.hline(inner.x_range(), inner.bottom() - 1.0, Stroke::new(1.0, br_inner));
-    painter.vline(inner.right() - 1.0, inner.y_range(), Stroke::new(1.0, br_inner));
+    painter.hline(
+        inner.x_range(),
+        inner.bottom() - 1.0,
+        Stroke::new(1.0, br_inner),
+    );
+    painter.vline(
+        inner.right() - 1.0,
+        inner.y_range(),
+        Stroke::new(1.0, br_inner),
+    );
 }
 
 /// Raised bevel with an open bottom edge, for the selected tab that merges
@@ -221,7 +229,11 @@ pub fn paint_raised_bevel_open_bottom(painter: &Painter, rect: Rect) {
     painter.vline(rect.right() - 1.0, sides, Stroke::new(1.0, BLACK));
     let inner = rect.shrink(1.0);
     painter.hline(inner.x_range(), inner.top(), Stroke::new(1.0, FACE_LIGHT));
-    painter.vline(inner.left(), Rangef::new(inner.top(), sides.max), Stroke::new(1.0, FACE_LIGHT));
+    painter.vline(
+        inner.left(),
+        Rangef::new(inner.top(), sides.max),
+        Stroke::new(1.0, FACE_LIGHT),
+    );
     painter.vline(
         inner.right() - 1.0,
         Rangef::new(inner.top(), sides.max),
@@ -243,13 +255,29 @@ pub fn paint_sunken_well(painter: &Painter, rect: Rect, fill: Color32) {
 pub fn paint_sunken_border(painter: &Painter, rect: Rect) {
     painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, SHADOW));
     painter.vline(rect.left(), rect.y_range(), Stroke::new(1.0, SHADOW));
-    painter.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, HIGHLIGHT));
-    painter.vline(rect.right() - 1.0, rect.y_range(), Stroke::new(1.0, HIGHLIGHT));
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 1.0,
+        Stroke::new(1.0, HIGHLIGHT),
+    );
+    painter.vline(
+        rect.right() - 1.0,
+        rect.y_range(),
+        Stroke::new(1.0, HIGHLIGHT),
+    );
     let inner = rect.shrink(1.0);
     painter.hline(inner.x_range(), inner.top(), Stroke::new(1.0, DARK_SHADOW));
     painter.vline(inner.left(), inner.y_range(), Stroke::new(1.0, DARK_SHADOW));
-    painter.hline(inner.x_range(), inner.bottom() - 1.0, Stroke::new(1.0, FACE_LIGHT));
-    painter.vline(inner.right() - 1.0, inner.y_range(), Stroke::new(1.0, FACE_LIGHT));
+    painter.hline(
+        inner.x_range(),
+        inner.bottom() - 1.0,
+        Stroke::new(1.0, FACE_LIGHT),
+    );
+    painter.vline(
+        inner.right() - 1.0,
+        inner.y_range(),
+        Stroke::new(1.0, FACE_LIGHT),
+    );
 }
 
 /// Paint the classic 2px etched groove: `#808080` line with a `#FFFFFF` line
@@ -273,7 +301,9 @@ pub fn paint_etched_groove(painter: &Painter, rect: Rect) {
 pub fn lerp_color(from: Color32, to: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let mix = |a: u8, b: u8| -> u8 {
-        (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+        (a as f32 + (b as f32 - a as f32) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
     };
     Color32::from_rgba_unmultiplied(
         mix(from.r(), to.r()),
@@ -288,7 +318,10 @@ pub fn paint_titlebar_gradient(painter: &Painter, rect: Rect, focused: bool) {
     let (start, end) = if focused {
         (NAVY, NAVY_LIGHT)
     } else {
-        (Color32::from_rgb(0x80, 0x80, 0x80), Color32::from_rgb(0xB5, 0xB5, 0xB5))
+        (
+            Color32::from_rgb(0x80, 0x80, 0x80),
+            Color32::from_rgb(0xB5, 0xB5, 0xB5),
+        )
     };
     let width = rect.width().max(1.0);
     let steps = width.clamp(1.0, 96.0) as u32;
@@ -297,7 +330,11 @@ pub fn paint_titlebar_gradient(painter: &Painter, rect: Rect, focused: bool) {
         let t = step as f32 / (steps.saturating_sub(1)).max(1) as f32;
         let color = lerp_color(start, end, t);
         let x0 = rect.left() + step as f32 * step_width;
-        let x1 = if step + 1 == steps { rect.right() } else { x0 + step_width + 0.5 };
+        let x1 = if step + 1 == steps {
+            rect.right()
+        } else {
+            x0 + step_width + 0.5
+        };
         painter.rect_filled(
             Rect::from_min_max(Pos2::new(x0, rect.top()), Pos2::new(x1, rect.bottom())),
             CornerRadius::ZERO,

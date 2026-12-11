@@ -377,12 +377,9 @@ impl eframe::App for EfficientTimerApp {
                         &now_local,
                         precision,
                     ),
-                    Tab::Alarms => tabs::alarms::show(
-                        ui,
-                        &mut self.tabs.alarms,
-                        &self.snapshot,
-                        &self.daemon,
-                    ),
+                    Tab::Alarms => {
+                        tabs::alarms::show(ui, &mut self.tabs.alarms, &self.snapshot, &self.daemon)
+                    }
                     Tab::Stopwatch => tabs::stopwatch::show(
                         ui,
                         &mut self.tabs.stopwatch,
@@ -414,12 +411,11 @@ impl eframe::App for EfficientTimerApp {
                 .resizable(false)
                 .open(&mut self.about_open)
                 .show(&ctx, |ui| {
-                    ui.label(
-                        egui::RichText::new("Efficient Timer")
-                            .font(theme::bold_font(14.0)),
-                    );
+                    ui.label(egui::RichText::new("Efficient Timer").font(theme::bold_font(14.0)));
                     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                    ui.label("Tactical desktop clock, alarm, timer, stopwatch and world clock suite.");
+                    ui.label(
+                        "Tactical desktop clock, alarm, timer, stopwatch and world clock suite.",
+                    );
                     ui.label(
                         egui::RichText::new(
                             "Native Rust | eframe + egui (glow) | RFC 4330 SNTP | no telemetry",
