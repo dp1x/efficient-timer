@@ -37,10 +37,78 @@ Counts: 0 CRITICAL daemon failures, 1 CRITICAL UI defect (table row overflow), ~
   Private memory is reported separately now, and the snapshot queue was shrunk from 64 to 4
   entries to cut retained copies.
 
-## Remediation status
+## Remediation status (Before -> After)
 
-Before -> After notes and the final "Capabilities & Honest Limitations" section are appended
-after Phase 2/3 verification.
+All findings were triaged and the actionable ones fixed for `v0.1.0-alpha.4`. Verified by CI:
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, the full test suite (including
+the new headless geometry suite) and all three release builds.
+
+### UI, layout and ergonomics
+
+| Before | After |
+|---|---|
+| Table rows overflowed their ListView by the 4px inter-cell spacing; the World Clock delete button was ~90% clipped (CRITICAL). | `table_row` lays out with zero inter-cell spacing and cells carry their own padding. Columns resolve proportionally to the exact well width. The geometry suite asserts cell text always fits. |
+| Solid black 14px bar down the right of every table (scrollbar handle painted with black `fg_stroke`). | ListViews use `ScrollBarVisibility::AlwaysHidden` (wheel scrolling) and `scroll.foreground_color = false`; the 14px reserve is gone and headers span the full well width. |
+| Selected tab painted over the "Create Timer" group-box title by ~6px. | 10px clearance between the tab strip and the raised body; the geometry suite asserts zero tab/group-box intersection. |
+| `00:15:0` clipped in the 62px duration input; `07:00` at the edge of the 46px alarm input. | All text inputs go through `widgets::input`, which sizes the field from the measured galley (+26px). The geometry suite asserts every input is at least its text + 18px wide. |
+| Settings overflowed at every window size, the millisecond banner clipped the "Enable Auto NTP" button, About duplicated Help > About. | Settings regrouped into Display (with live preview and a stacked, wrapped drift banner), NTP (mode/interval/server/validation plus a sunken status panel with LED, offset, RTT, last sync, error), Alerts (Test Chime + Test Notification) and Window. About removed. Cleanly scrollable, width-safe rows. |
+| Alert banners grew the top chrome without bound. | At most 2 banners render, with a "+N more" summary and Dismiss All. |
+| No "Start Minimized to Tray" option. | `config.start_minimized` + Settings checkbox; the app hides on the first frame (only if a tray exists). |
+| Fixed-width columns clipped millisecond values (`Snooze 07:00`, lap splits). | Columns widened to the measured worst case and covered by the cell-fit assertion. |
+| No UI test existed at all. | New headless geometry suite renders every tab at 480x440, 520x480 and 680x560 through the real UI functions and asserts: no tab/group-box overlap, no same-row leaf overlap, every input fits its text, the status bar is inside and pinned to the screen, and every header spans its table well. |
+
+### Daemon, tray and alert delivery
+
+| Before | After |
+|---|---|
+| Two launches meant two daemons, double alarms/audio/toasts and two processes writing the same config temp file. | Single-instance lock via `std::fs::File::try_lock` (released by the OS on process death). A second launch restores and focuses the running window on Windows and exits quietly elsewhere. Config temp files are unique per process. |
+| Re-opening from the tray did not restore a minimized window. | Show sends `Minimized(false)` + `Visible(true)` + `Focus` and requests a fresh snapshot. |
+| Tray "Snooze 5 min" was a no-op while hidden (stale UI snapshot). | `DaemonCommand::AlertSnoozeLatest` is resolved inside the daemon, which owns the live alert queue. |
+| A forward clock jump / sleep recomputed alarm schedules before checking them, so a late alarm could never ring inside the 90s grace and "Missed" was never logged. | Forward jumps leave schedules to `check_due` (ring within grace, otherwise Missed + reschedule); backward jumps recompute. One-shot alarms missed during sleep are disabled instead of rescheduled +24h, and snooze expiry respects the grace window. Semi-automatic mode also resyncs after wake. |
+| An NTP query that never produced a result left the clock in `SYNCING` forever; a zero wait busy-spun while a query was in flight; late duplicate results were applied twice. | 10s in-flight timeout guard, in-flight-aware `next_wait` (never zero), and results are ignored when no query is in flight. The startup `Syncing` latch was removed. NTP is never queried in Off mode, and late results after switching Off are discarded. |
+| Failed snapshot publishes were treated as delivered (clearing `dirty`), and alert-raising ticks did not mark the snapshot dirty. | `publish` reports success; `dirty` is retained for a retry (with a 100ms retry cadence), and any engine effect marks the snapshot dirty. Snapshot queue reduced from 64 to 4 to cut retained deep clones. |
+| `DaemonHandle::send` could block the UI thread indefinitely on a full queue. | `send_timeout(1s)` with a logged drop; the daemon is never blocked by its own queue. |
+| Hidden alerts relied only on a toast that Focus Assist can suppress. | Alerts also send `ViewportCommand::RequestUserAttention` (taskbar flash) when the window is hidden. |
+| A dead audio stream could wedge later alerts; the loop had a 250ms silent gap. | A fresh `Player` is created per alert from the shared device; the loop polls every 100ms; stopping drops the player. |
+| RAM showed only the working set (includes shared GPU/OpenGL DLLs). | `PROCESS_MEMORY_COUNTERS_EX` private bytes are the displayed figure; the working set is in the tooltip. Linux reports `RssAnon`/`VmRSS`. |
+
+### SNTP and precision
+
+| Before | After |
+|---|---|
+| Suspicious `+250 ms` offset. | Byte-by-byte audit found no math bug: layout, epoch delta, fraction conversion, signed offset, RTT and validation are correct, with sub-millisecond error budget. `+250 ms` is genuine local clock error (an unsynced RTC drifts ~1.7s/day); the measurement is only accurate to about ±RTT/2. Offset and RTT are now both displayed (header tooltip, status bar, Settings status panel). |
+| Precision applied only to the header clock and world rows. | UTC line, world preview, timer seconds and end time all follow the precision setting; millisecond values are covered by the fit assertions. |
+| NTP era resolution depended on the current time in tests. | `ntp_seconds_to_unix_at` takes the reference time; bit-exact request/response vectors and deterministic era tests added. |
+
+### Known remaining items
+
+- DNS resolution in the NTP worker cannot be given a timeout with `std`; the daemon's 10s in-flight guard bounds the visible impact.
+- A very late reply from an older query can still be applied to a newer in-flight query (the command shape carries no generation id).
+- notify-rust on Windows uses the PowerShell AUMID (verified in the dependency source), so toasts are attributed to PowerShell; the in-app banner and taskbar flash are the reliable fallbacks.
+- The NTP offset is not aged out over time; it stays applied until the next sync or a detected clock jump.
+- The geometry suite asserts layout invariants, not appearance: pixel colors and the feel of the bevels still need a human look at the built artifact.
+
+## Capabilities & Honest Limitations
+
+What works while the window is hidden in the tray:
+- countdown timers (monotonic `Instant`), looping timers, alarms (wall clock, DST-aware),
+- alert audio (looping chime until Dismiss/Snooze), desktop notifications and taskbar flash,
+- NTP polling, clock correction and sleep/wake resync,
+- the tray menu itself (Open/Hide, Quick Timer, Dismiss, Snooze, Quit).
+
+What cannot happen - this is a portable user-space binary, not a Windows Service:
+- If the process is killed (Task Manager) or Windows shuts down / the session ends, in-memory
+  timers and pending alarms are gone. Timers are session state; only alarms, settings and pinned
+  cities persist.
+- There are no wake timers: an alarm cannot wake a sleeping machine.
+- There is no background start without a logged-in desktop session, and the tray icon is not
+  re-added automatically if Explorer restarts.
+- Toast delivery depends on Windows notification settings (Focus Assist can suppress it); the
+  in-app alert banner and taskbar flash are the fallback.
+- NTP accuracy is bounded by network round-trip time (about ±RTT/2); the displayed offset is the
+  applied correction, not a guarantee of absolute accuracy.
+- On Linux the tray needs a StatusNotifierItem host; without one the app still runs with its
+  window.
 
 ---
 
