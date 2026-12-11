@@ -387,7 +387,11 @@ pub fn tab_strip(ui: &mut Ui, labels: &[&str], selected: usize) -> TabStripResul
         if *index == selected {
             continue;
         }
-        let response = ui.interact(*tab_rect, ui.scope_id().with(("tab", index)), Sense::click());
+        let response = ui.interact(
+            *tab_rect,
+            ui.scope_id().with(("tab", index)),
+            Sense::click(),
+        );
         if response.clicked() {
             clicked = Some(*index);
         }
@@ -406,7 +410,11 @@ pub fn tab_strip(ui: &mut Ui, labels: &[&str], selected: usize) -> TabStripResul
         if *index != selected {
             continue;
         }
-        let response = ui.interact(*tab_rect, ui.scope_id().with(("tab", index)), Sense::click());
+        let response = ui.interact(
+            *tab_rect,
+            ui.scope_id().with(("tab", index)),
+            Sense::click(),
+        );
         if response.clicked() {
             clicked = Some(*index);
         }
