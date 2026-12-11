@@ -239,32 +239,41 @@ fn run_case(tab: Tab, size: Vec2) -> CaseResult {
                 )
                 .show(ui, |ui| {
                     probe::with_scope("central", || {
-                    let labels: Vec<&str> = Tab::ALL.iter().map(|item| item.label()).collect();
-                    let active_index = Tab::ALL.iter().position(|item| *item == tab).unwrap_or(0);
-                    let strip = widgets::tab_strip(ui, &labels, active_index);
-                    ui.add_space(10.0);
-                    widgets::raised_body(ui, |ui| match tab {
-                        Tab::Timers => tabs::timers::show(
-                            ui,
-                            &mut timers,
-                            &snapshot,
-                            &sink,
-                            now,
-                            &now_local,
-                            precision,
-                        ),
-                        Tab::Alarms => tabs::alarms::show(ui, &mut alarms, &snapshot, &sink),
-                        Tab::Stopwatch => {
-                            tabs::stopwatch::show(ui, &mut stopwatch, &snapshot, &sink, now)
-                        }
-                        Tab::World => {
-                            tabs::world::show(ui, &mut world, &mut config, &now_local, precision)
-                        }
-                        Tab::Settings => {
-                            tabs::settings::show(ui, &mut settings, &snapshot, &mut config, &sink)
-                        }
-                    });
-                    strip.paint_selected(ui.painter());
+                        let labels: Vec<&str> = Tab::ALL.iter().map(|item| item.label()).collect();
+                        let active_index =
+                            Tab::ALL.iter().position(|item| *item == tab).unwrap_or(0);
+                        let strip = widgets::tab_strip(ui, &labels, active_index);
+                        ui.add_space(10.0);
+                        widgets::raised_body(ui, |ui| match tab {
+                            Tab::Timers => tabs::timers::show(
+                                ui,
+                                &mut timers,
+                                &snapshot,
+                                &sink,
+                                now,
+                                &now_local,
+                                precision,
+                            ),
+                            Tab::Alarms => tabs::alarms::show(ui, &mut alarms, &snapshot, &sink),
+                            Tab::Stopwatch => {
+                                tabs::stopwatch::show(ui, &mut stopwatch, &snapshot, &sink, now)
+                            }
+                            Tab::World => tabs::world::show(
+                                ui,
+                                &mut world,
+                                &mut config,
+                                &now_local,
+                                precision,
+                            ),
+                            Tab::Settings => tabs::settings::show(
+                                ui,
+                                &mut settings,
+                                &snapshot,
+                                &mut config,
+                                &sink,
+                            ),
+                        });
+                        strip.paint_selected(ui.painter());
                     });
                 })
                 .response
