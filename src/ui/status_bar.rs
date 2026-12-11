@@ -46,7 +46,12 @@ fn next_alarm(snapshot: &Snapshot) -> String {
 }
 
 /// Draw the status bar (always pinned to the bottom edge by the caller).
-pub fn show(ui: &mut Ui, snapshot: &Snapshot, memory: Option<MemoryReport>, _now: &DateTime<Local>) {
+pub fn show(
+    ui: &mut Ui,
+    snapshot: &Snapshot,
+    memory: Option<MemoryReport>,
+    _now: &DateTime<Local>,
+) {
     let frame = egui::Frame::new()
         .fill(theme::FACE)
         .inner_margin(egui::Margin::symmetric(3, 2))

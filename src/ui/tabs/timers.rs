@@ -84,7 +84,8 @@ pub fn show(
         ui.horizontal(|ui| {
             for (label, secs) in PRESETS {
                 if widgets::toggle_button(ui, label, false).clicked() {
-                    state.duration_input = format::format_duration(Duration::from_secs(secs), false);
+                    state.duration_input =
+                        format::format_duration(Duration::from_secs(secs), false);
                 }
             }
             ui.add_space(8.0);
@@ -105,106 +106,100 @@ pub fn show(
 
     let title = format!("Active Timers · {}", snapshot.timers.len());
     let remaining = ui.available_size();
-    ui.allocate_ui_with_layout(
-        remaining,
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            widgets::group_box(ui, &title, |ui| {
-                widgets::table_well(ui, |ui| {
-                    let columns = widgets::resolve_columns(ui.available_width(), &column_specs());
-                    widgets::list_header(ui, &columns);
-                    egui::ScrollArea::vertical()
-                        .scroll_bar_visibility(
-                            egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                        )
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if snapshot.timers.is_empty() {
-                                ui.add_space(2.0);
-                                ui.label(
-                                    RichText::new(
-                                        "No timers - create one above or type 25m in Quick.",
-                                    )
+    ui.allocate_ui_with_layout(remaining, egui::Layout::top_down(egui::Align::Min), |ui| {
+        widgets::group_box(ui, &title, |ui| {
+            widgets::table_well(ui, |ui| {
+                let columns = widgets::resolve_columns(ui.available_width(), &column_specs());
+                widgets::list_header(ui, &columns);
+                egui::ScrollArea::vertical()
+                    .scroll_bar_visibility(
+                        egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                    )
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if snapshot.timers.is_empty() {
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new("No timers - create one above or type 25m in Quick.")
                                     .italics()
                                     .size(11.0)
                                     .color(theme::TEXT_MUTED),
+                            );
+                        }
+                        for (index, timer) in snapshot.timers.iter().enumerate() {
+                            widgets::table_row(ui, index % 2 == 1, |ui| {
+                                let name = if timer.name.trim().is_empty() {
+                                    "(unnamed)".to_string()
+                                } else {
+                                    timer.name.clone()
+                                };
+                                widgets::cell(ui, &name, columns[0].1, false, false);
+                                let remaining = timer.remaining(now);
+                                widgets::cell_colored(
+                                    ui,
+                                    &format::format_duration(remaining, precision.has_millis()),
+                                    columns[1].1,
+                                    true,
+                                    false,
+                                    if timer.finished {
+                                        theme::LED_RED
+                                    } else {
+                                        theme::BLACK
+                                    },
                                 );
-                            }
-                            for (index, timer) in snapshot.timers.iter().enumerate() {
-                                widgets::table_row(ui, index % 2 == 1, |ui| {
-                                    let name = if timer.name.trim().is_empty() {
-                                        "(unnamed)".to_string()
+                                let end = if timer.running {
+                                    let delta =
+                                        chrono::Duration::from_std(remaining).unwrap_or_default();
+                                    (*now_local + delta).format("%H:%M:%S").to_string()
+                                } else {
+                                    "--:--:--".to_string()
+                                };
+                                widgets::cell(ui, &end, columns[2].1, true, false);
+                                if widgets::toggle_button(
+                                    ui,
+                                    if timer.looping { "L" } else { "A" },
+                                    timer.looping,
+                                )
+                                .on_hover_text("Finish action: Alert stops, Loop restarts")
+                                .clicked()
+                                {
+                                    sink.send(DaemonCommand::TimerToggleLoop(timer.id));
+                                }
+                                widgets::progress_bar(ui, timer.progress(now), columns[4].1 - 4.0);
+                                if widgets::icon_button(
+                                    ui,
+                                    if timer.running {
+                                        IconKind::Pause
                                     } else {
-                                        timer.name.clone()
-                                    };
-                                    widgets::cell(ui, &name, columns[0].1, false, false);
-                                    let remaining = timer.remaining(now);
-                                    widgets::cell_colored(
-                                        ui,
-                                        &format::format_duration(remaining, precision.has_millis()),
-                                        columns[1].1,
-                                        true,
-                                        false,
-                                        if timer.finished {
-                                            theme::LED_RED
-                                        } else {
-                                            theme::BLACK
-                                        },
-                                    );
-                                    let end = if timer.running {
-                                        let delta = chrono::Duration::from_std(remaining)
-                                            .unwrap_or_default();
-                                        (*now_local + delta).format("%H:%M:%S").to_string()
+                                        IconKind::Play
+                                    },
+                                    !timer.finished,
+                                    if timer.running { "Pause" } else { "Start" },
+                                )
+                                .clicked()
+                                {
+                                    sink.send(if timer.running {
+                                        DaemonCommand::TimerPause(timer.id)
                                     } else {
-                                        "--:--:--".to_string()
-                                    };
-                                    widgets::cell(ui, &end, columns[2].1, true, false);
-                                    if widgets::toggle_button(
-                                        ui,
-                                        if timer.looping { "L" } else { "A" },
-                                        timer.looping,
-                                    )
-                                    .on_hover_text("Finish action: Alert stops, Loop restarts")
+                                        DaemonCommand::TimerStart(timer.id)
+                                    });
+                                }
+                                if widgets::icon_button(ui, IconKind::Reset, true, "Reset")
                                     .clicked()
-                                    {
-                                        sink.send(DaemonCommand::TimerToggleLoop(timer.id));
-                                    }
-                                    widgets::progress_bar(ui, timer.progress(now), columns[4].1 - 4.0);
-                                    if widgets::icon_button(
-                                        ui,
-                                        if timer.running {
-                                            IconKind::Pause
-                                        } else {
-                                            IconKind::Play
-                                        },
-                                        !timer.finished,
-                                        if timer.running { "Pause" } else { "Start" },
-                                    )
+                                {
+                                    sink.send(DaemonCommand::TimerReset(timer.id));
+                                }
+                                if widgets::icon_button(ui, IconKind::Delete, true, "Delete")
                                     .clicked()
-                                    {
-                                        sink.send(if timer.running {
-                                            DaemonCommand::TimerPause(timer.id)
-                                        } else {
-                                            DaemonCommand::TimerStart(timer.id)
-                                        });
-                                    }
-                                    if widgets::icon_button(ui, IconKind::Reset, true, "Reset")
-                                        .clicked()
-                                    {
-                                        sink.send(DaemonCommand::TimerReset(timer.id));
-                                    }
-                                    if widgets::icon_button(ui, IconKind::Delete, true, "Delete")
-                                        .clicked()
-                                    {
-                                        sink.send(DaemonCommand::TimerDelete(timer.id));
-                                    }
-                                });
-                            }
-                        });
-                });
+                                {
+                                    sink.send(DaemonCommand::TimerDelete(timer.id));
+                                }
+                            });
+                        }
+                    });
             });
-        },
-    );
+        });
+    });
 }
 
 fn sound_from(input: &str) -> Option<std::path::PathBuf> {
@@ -246,7 +241,9 @@ fn parse_hms(text: &str) -> Option<Duration> {
         .ok()?;
     match parts.as_slice() {
         [minutes, seconds] => Some(Duration::from_secs(minutes * 60 + seconds)),
-        [hours, minutes, seconds] => Some(Duration::from_secs(hours * 3600 + minutes * 60 + seconds)),
+        [hours, minutes, seconds] => {
+            Some(Duration::from_secs(hours * 3600 + minutes * 60 + seconds))
+        }
         _ => None,
     }
 }
@@ -280,6 +277,10 @@ mod tests {
         let columns = widgets::resolve_columns(500.0, &column_specs());
         let total: f32 = columns.iter().map(|(_, width)| width).sum();
         assert!((total - 500.0).abs() < 0.01, "total was {total}");
-        assert!(columns[0].1 > 150.0, "name column collapsed: {}", columns[0].1);
+        assert!(
+            columns[0].1 > 150.0,
+            "name column collapsed: {}",
+            columns[0].1
+        );
     }
 }

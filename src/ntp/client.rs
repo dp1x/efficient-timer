@@ -374,7 +374,10 @@ mod tests {
         let server_time = SystemTime::now() + Duration::from_secs(2 * 86_400);
         let addr = mock_server(move |request| Some(craft_response(request, server_time, true)));
         let err = query(&spec_for(addr), Duration::from_secs(2)).expect_err("must reject");
-        assert!(matches!(err, NtpError::ImplausibleOffset { .. }), "got {err:?}");
+        assert!(
+            matches!(err, NtpError::ImplausibleOffset { .. }),
+            "got {err:?}"
+        );
     }
 
     #[test]
@@ -393,7 +396,11 @@ mod tests {
             Some(response)
         });
         let sample = query(&spec_for(addr), Duration::from_secs(2)).expect("v3 is accepted");
-        assert!(sample.offset_ms().abs() < 500.0, "offset {}", sample.offset_ms());
+        assert!(
+            sample.offset_ms().abs() < 500.0,
+            "offset {}",
+            sample.offset_ms()
+        );
     }
 
     #[test]

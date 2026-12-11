@@ -100,7 +100,8 @@ pub mod probe {
 
     #[cfg(test)]
     fn insert(entry: Entry) {
-        let _previous = ENTRIES.with(|entries| entries.borrow_mut().insert((entry.kind, entry.slot), entry));
+        let _previous =
+            ENTRIES.with(|entries| entries.borrow_mut().insert((entry.kind, entry.slot), entry));
     }
 
     /// Record a widget rectangle.
@@ -207,13 +208,7 @@ fn text_galley(ui: &Ui, text: &str, font: FontId, color: Color32) -> Arc<Galley>
 ///
 /// The width is recomputed every frame from the actual galley, so a formatted
 /// value like `00:15:00` can never be truncated again.
-pub fn input(
-    ui: &mut Ui,
-    text: &mut String,
-    hint: &str,
-    mono: bool,
-    min_width: f32,
-) -> Response {
+pub fn input(ui: &mut Ui, text: &mut String, hint: &str, mono: bool, min_width: f32) -> Response {
     let font = if mono {
         theme::mono_font(12.0)
     } else {
@@ -310,8 +305,10 @@ pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
     }
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        let box_rect =
-            Rect::from_min_size(Pos2::new(rect.left(), rect.center().y - 6.0), Vec2::splat(12.0));
+        let box_rect = Rect::from_min_size(
+            Pos2::new(rect.left(), rect.center().y - 6.0),
+            Vec2::splat(12.0),
+        );
         theme::paint_sunken_well(painter, box_rect, theme::FIELD_BG);
         if *value {
             let stroke = Stroke::new(1.5, theme::NAVY);
@@ -340,7 +337,11 @@ pub fn toggle_button(ui: &mut Ui, label: &str, selected: bool) -> Response {
         } else {
             Vec2::ZERO
         };
-        painter.galley(rect.center() - galley.size() / 2.0 + offset, galley, theme::BLACK);
+        painter.galley(
+            rect.center() - galley.size() / 2.0 + offset,
+            galley,
+            theme::BLACK,
+        );
     }
     response
 }
@@ -550,7 +551,11 @@ pub fn tab_strip(ui: &mut Ui, labels: &[&str], selected: usize) -> TabStripResul
     let mut clicked = None;
     for (index, tab_rect, galley) in &entries {
         probe::record(Kind::Tab, *tab_rect);
-        let response = ui.interact(*tab_rect, ui.scope_id().with(("tab", index)), Sense::click());
+        let response = ui.interact(
+            *tab_rect,
+            ui.scope_id().with(("tab", index)),
+            Sense::click(),
+        );
         if response.clicked() {
             clicked = Some(*index);
         }
@@ -656,10 +661,12 @@ pub fn list_header(ui: &mut Ui, columns: &[(&str, f32)]) {
             Vec2::new(*cell_width, rect.height()),
         );
         theme::paint_raised_bevel(painter, cell_rect, false);
-        let galley =
-            painter.layout_no_wrap(title.to_string(), theme::ui_font(11.0), theme::BLACK);
+        let galley = painter.layout_no_wrap(title.to_string(), theme::ui_font(11.0), theme::BLACK);
         let content_width = galley.size().x;
-        let text_pos = Pos2::new(cell_rect.left() + 4.0, cell_rect.center().y - galley.size().y / 2.0);
+        let text_pos = Pos2::new(
+            cell_rect.left() + 4.0,
+            cell_rect.center().y - galley.size().y / 2.0,
+        );
         painter
             .with_clip_rect(cell_rect.shrink(3.0))
             .galley(text_pos, galley, theme::BLACK);
@@ -736,11 +743,14 @@ pub fn led(ui: &mut Ui, color: Color32) {
 
 /// 1px etched horizontal divider (`#808080` over `#FFFFFF`).
 pub fn etched_divider(ui: &mut Ui) {
-    let (rect, _) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), Sense::hover());
     let painter = ui.painter();
     painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, theme::SHADOW));
-    painter.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(1.0, theme::HIGHLIGHT));
+    painter.hline(
+        rect.x_range(),
+        rect.top() + 1.0,
+        Stroke::new(1.0, theme::HIGHLIGHT),
+    );
 }
 
 /// Content-sized sunken status pane.
@@ -789,8 +799,7 @@ pub struct TitlebarResponse {
 /// Classic gradient titlebar with clock glyph, bold title and 3D buttons.
 pub fn titlebar(ui: &mut Ui, title: &str, focused: bool) -> TitlebarResponse {
     let width = ui.available_width();
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click_and_drag());
     probe::record(Kind::Titlebar, rect);
     let painter = ui.painter();
     theme::paint_titlebar_gradient(painter, rect, focused);
@@ -799,11 +808,8 @@ pub fn titlebar(ui: &mut Ui, title: &str, focused: bool) -> TitlebarResponse {
         Pos2::new(rect.left() + 10.0, rect.center().y),
         theme::HIGHLIGHT,
     );
-    let galley = painter.layout_no_wrap(
-        title.to_string(),
-        theme::bold_font(11.0),
-        theme::HIGHLIGHT,
-    );
+    let galley =
+        painter.layout_no_wrap(title.to_string(), theme::bold_font(11.0), theme::HIGHLIGHT);
     painter.galley(
         Pos2::new(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0),
         galley,
@@ -866,13 +872,18 @@ fn titlebar_button(ui: &mut Ui, kind: TitlebarButton) -> Response {
     let stroke = Stroke::new(1.0, theme::BLACK);
     match kind {
         TitlebarButton::Minimize => {
-            painter.hline(Rangef::new(center.x - 4.0, center.x + 4.0), center.y + 3.0, stroke);
+            painter.hline(
+                Rangef::new(center.x - 4.0, center.x + 4.0),
+                center.y + 3.0,
+                stroke,
+            );
         }
         TitlebarButton::Maximize(maximized) => {
             if maximized {
                 let back =
                     Rect::from_center_size(center + Vec2::new(1.5, -1.5), Vec2::new(7.0, 6.0));
-                let front = Rect::from_center_size(center + Vec2::new(-1.0, 0.5), Vec2::new(7.0, 6.0));
+                let front =
+                    Rect::from_center_size(center + Vec2::new(-1.0, 0.5), Vec2::new(7.0, 6.0));
                 painter.rect_stroke(back, CornerRadius::ZERO, stroke, StrokeKind::Inside);
                 painter.rect_stroke(front, CornerRadius::ZERO, stroke, StrokeKind::Inside);
             } else {

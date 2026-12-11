@@ -119,9 +119,15 @@ mod tests {
     fn reports_plausible_memory() {
         let report = process_memory().expect("memory info must be available on Windows/Linux");
         assert!(report.working_set_bytes > 0);
-        assert!(report.working_set_bytes < 1 << 40, "implausibly large working set");
+        assert!(
+            report.working_set_bytes < 1 << 40,
+            "implausibly large working set"
+        );
         assert!(report.private_bytes > 0);
-        assert!(report.private_bytes < 1 << 40, "implausibly large private bytes");
+        assert!(
+            report.private_bytes < 1 << 40,
+            "implausibly large private bytes"
+        );
         #[cfg(target_os = "linux")]
         assert!(report.private_bytes <= report.working_set_bytes);
         assert_eq!(process_memory_bytes(), Some(report.private_bytes));

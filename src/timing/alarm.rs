@@ -154,7 +154,10 @@ impl Alarm {
             if now < snooze_at {
                 return AlarmCheck::Waiting;
             }
-            let late = now.signed_duration_since(snooze_at).to_std().unwrap_or_default();
+            let late = now
+                .signed_duration_since(snooze_at)
+                .to_std()
+                .unwrap_or_default();
             self.snoozed_until = None;
             if late > grace {
                 // The snooze expired while the system slept: a hours-late ring

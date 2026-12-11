@@ -14,7 +14,7 @@ use egui::{Pos2, Rect, Vec2};
 use crate::clock::NtpState;
 use crate::config::{Config, NtpMode, NtpServerChoice, Precision};
 use crate::daemon::snapshot::{
-    AlertKind, AlertView, AlarmView, ClockView, Snapshot, StopwatchView, TimerView,
+    AlarmView, AlertKind, AlertView, ClockView, Snapshot, StopwatchView, TimerView,
 };
 use crate::daemon::NoopSink;
 use crate::mem::MemoryReport;
@@ -232,8 +232,7 @@ fn run_case(tab: Tab, size: Vec2) -> CaseResult {
                 )
                 .show(ui, |ui| {
                     let labels: Vec<&str> = Tab::ALL.iter().map(|item| item.label()).collect();
-                    let active_index =
-                        Tab::ALL.iter().position(|item| *item == tab).unwrap_or(0);
+                    let active_index = Tab::ALL.iter().position(|item| *item == tab).unwrap_or(0);
                     let strip = widgets::tab_strip(ui, &labels, active_index);
                     ui.add_space(10.0);
                     widgets::raised_body(ui, |ui| match tab {
@@ -363,9 +362,7 @@ fn assert_layout(tab: Tab, size: Vec2) {
     let inputs = of(entries, Kind::Input);
     assert!(!inputs.is_empty(), "{context}: at least one input renders");
     for input in inputs {
-        let content = input
-            .content_width
-            .expect("inputs record their text width");
+        let content = input.content_width.expect("inputs record their text width");
         assert!(
             input.rect.width() >= content + 18.0 - EPS,
             "{context}: input {} wide but its text needs {content}",
@@ -397,7 +394,11 @@ fn assert_layout(tab: Tab, size: Vec2) {
         Tab::Settings => 0,
     };
     let header_cells = of(entries, Kind::HeaderCell);
-    assert_eq!(header_cells.len(), expected_columns, "{context}: column count");
+    assert_eq!(
+        header_cells.len(),
+        expected_columns,
+        "{context}: column count"
+    );
     for cell in header_cells {
         assert!(cell.rect.width() > 0.5, "{context}: zero-width header");
         assert!(!cell.rect.is_negative(), "{context}: negative header rect");

@@ -152,12 +152,14 @@ mod native {
             }
         })));
 
-        tray_icon::TrayIconEvent::set_event_handler(Some(move |event: tray_icon::TrayIconEvent| {
-            if let Some(action) = tray_event_action(&event) {
-                let _ = tx.try_send(action);
-                ctx.request_repaint();
-            }
-        }));
+        tray_icon::TrayIconEvent::set_event_handler(Some(
+            move |event: tray_icon::TrayIconEvent| {
+                if let Some(action) = tray_event_action(&event) {
+                    let _ = tx.try_send(action);
+                    ctx.request_repaint();
+                }
+            },
+        ));
         Some(tray)
     }
 }

@@ -74,8 +74,11 @@ pub fn show(
                     sink.send(DaemonCommand::NtpSyncNow);
                 }
                 let (led_color, text) = ntp_readout(snapshot);
-                let response = ui
-                    .label(RichText::new(text).font(theme::mono_font(10.0)).color(theme::BLACK));
+                let response = ui.label(
+                    RichText::new(text)
+                        .font(theme::mono_font(10.0))
+                        .color(theme::BLACK),
+                );
                 let mut tooltip = String::from("NTP time synchronization");
                 if let Some(server) = &snapshot.clock.server {
                     tooltip = format!("Server: {server}");

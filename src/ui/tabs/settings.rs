@@ -58,15 +58,14 @@ fn display_group(ui: &mut Ui, config: &mut Config) {
             });
             ui.add_space(12.0);
             ui.vertical(|ui| {
+                ui.label(RichText::new("Preview").size(10.0).color(theme::TEXT_MUTED));
                 ui.label(
-                    RichText::new("Preview")
-                        .size(10.0)
-                        .color(theme::TEXT_MUTED),
-                );
-                ui.label(
-                    RichText::new(format::format_clock(&Local::now(), config.display_precision))
-                        .font(theme::bold_font(22.0))
-                        .color(theme::NAVY),
+                    RichText::new(format::format_clock(
+                        &Local::now(),
+                        config.display_precision,
+                    ))
+                    .font(theme::bold_font(22.0))
+                    .color(theme::NAVY),
                 );
             });
         });
@@ -249,10 +248,7 @@ fn status_panel(ui: &mut Ui, snapshot: &Snapshot) {
             status_row(ui, "Last sync", last, theme::BLACK);
             if let Some(err) = &clock.last_error {
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(err).size(10.0).color(theme::LED_RED),
-                    )
-                    .wrap(),
+                    egui::Label::new(RichText::new(err).size(10.0).color(theme::LED_RED)).wrap(),
                 );
             }
         });

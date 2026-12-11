@@ -64,10 +64,7 @@ impl DaemonHandle {
     /// Queue a command. Waits briefly if the queue is full; never panics and
     /// never blocks the UI thread indefinitely.
     pub fn send(&self, command: DaemonCommand) {
-        match self
-            .tx
-            .send_timeout(command, Duration::from_secs(1))
-        {
+        match self.tx.send_timeout(command, Duration::from_secs(1)) {
             Ok(()) => {}
             Err(crossbeam_channel::SendTimeoutError::Timeout(command)) => {
                 warn!("timing daemon is busy; command dropped: {command:?}");
@@ -241,7 +238,12 @@ fn run_daemon(
 
 /// Send a snapshot to the UI. Returns false when the queue was full so the
 /// caller keeps the pending state for a retry instead of dropping it.
-fn publish(engine: &Engine, update_tx: &Sender<Snapshot>, ctx: &egui::Context, now: Instant) -> bool {
+fn publish(
+    engine: &Engine,
+    update_tx: &Sender<Snapshot>,
+    ctx: &egui::Context,
+    now: Instant,
+) -> bool {
     match update_tx.try_send(engine.snapshot(now)) {
         Ok(()) => {
             ctx.request_repaint();

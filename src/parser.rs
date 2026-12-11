@@ -281,16 +281,31 @@ mod tests {
             ("1:2:3", Expected::Err(ParseError::InvalidTime)),
             ("dubai to tokyo", Expected::Zone("Dubai", "Tokyo")),
             ("NYC to London", Expected::Zone("New York", "London")),
-            ("dubai to atlantis", Expected::Err(ParseError::UnknownCity("atlantis".into()))),
+            (
+                "dubai to atlantis",
+                Expected::Err(ParseError::UnknownCity("atlantis".into())),
+            ),
             ("", Expected::Err(ParseError::Empty)),
             ("   ", Expected::Err(ParseError::Empty)),
-            ("banana", Expected::Err(ParseError::Unknown("banana".into()))),
-            ("1h banana", Expected::Err(ParseError::Unknown("1h banana".into()))),
-            ("999h 1m", Expected::Err(ParseError::Unknown("999h 1m".into()))),
+            (
+                "banana",
+                Expected::Err(ParseError::Unknown("banana".into())),
+            ),
+            (
+                "1h banana",
+                Expected::Err(ParseError::Unknown("1h banana".into())),
+            ),
+            (
+                "999h 1m",
+                Expected::Err(ParseError::Unknown("999h 1m".into())),
+            ),
             ("1000h", Expected::Err(ParseError::Unknown("1000h".into()))),
             ("0m", Expected::Err(ParseError::Unknown("0m".into()))),
             ("-5m", Expected::Err(ParseError::Unknown("-5m".into()))),
-            ("1.5.5h", Expected::Err(ParseError::Unknown("1.5.5h".into()))),
+            (
+                "1.5.5h",
+                Expected::Err(ParseError::Unknown("1.5.5h".into())),
+            ),
             ("1e9h", Expected::Err(ParseError::Unknown("1e9h".into()))),
         ];
 

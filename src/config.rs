@@ -473,7 +473,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let blocker = dir.path().join("blocker");
         std::fs::write(&blocker, b"not a directory").expect("write blocker");
-        assert!(Config::default().save_atomic(&blocker.join("config.toml")).is_err());
+        assert!(Config::default()
+            .save_atomic(&blocker.join("config.toml"))
+            .is_err());
     }
 
     #[test]
