@@ -18,8 +18,6 @@ pub fn process_memory() -> Option<MemoryReport> {
     imp::process_memory()
 }
 
-
-
 #[cfg(target_os = "windows")]
 mod imp {
     use super::MemoryReport;

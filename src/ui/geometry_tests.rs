@@ -440,11 +440,11 @@ fn assert_layout(tab: Tab, size: Vec2) {
             .iter()
             .any(|container| container.expand(1.0).contains_rect(entry.rect));
         let horizontally_inside = containers.iter().any(|container| {
-            entry.rect.min.x >= container.min.x - 1.0
-                && entry.rect.max.x <= container.max.x + 1.0
+            entry.rect.min.x >= container.min.x - 1.0 && entry.rect.max.x <= container.max.x + 1.0
         });
-        let scroll_overflow =
-            tab == Tab::Settings && horizontally_inside && entry.rect.min.y >= case.central.top() - 1.0;
+        let scroll_overflow = tab == Tab::Settings
+            && horizontally_inside
+            && entry.rect.min.y >= case.central.top() - 1.0;
         assert!(
             fully_inside || scroll_overflow,
             "{context}: {:?} {:?} escapes the shell",
