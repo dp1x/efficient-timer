@@ -1,4 +1,4 @@
-//! Main application: wires the daemon, tray, persisted config and tabbed UI.
+//! Main application shell: classic window chrome, menus, daemon wiring.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +18,7 @@ use crate::daemon::{DaemonCommand, DaemonHandle};
 use crate::mem;
 use crate::tray::{spawn_tray, TrayAction, TrayHandle};
 use crate::ui::header;
-use crate::ui::quick_bar::{self, QuickBarState};
+use crate::ui::quick_bar::QuickBarState;
 use crate::ui::status_bar;
 use crate::ui::tabs::{self, Tab, TabsState};
 use crate::ui::{theme, widgets};
@@ -45,10 +45,12 @@ pub struct EfficientTimerApp {
     hidden: bool,
     /// True once the user chose Quit; allows the window to actually close.
     quit: bool,
-    /// A "Hide to Tray" was requested from the File menu this frame.
+    /// A "Hide to Tray" was requested this frame.
     hide_requested: bool,
     /// Whether the About dialog is open.
     about_open: bool,
+    /// Mirror of `config.native_frame` used to detect changes.
+    native_frame: bool,
     ui_visible: Arc<AtomicBool>,
     startup_warning: Option<String>,
     ram_bytes: Option<u64>,
@@ -74,6 +76,7 @@ impl EfficientTimerApp {
             snapshot: Snapshot::default(),
             last_ntp_sent: config.ntp.clone(),
             last_saved: config.clone(),
+            native_frame: config.native_frame,
             config,
             config_path,
             save_armed_at: None,
@@ -181,7 +184,7 @@ impl EfficientTimerApp {
                 warn!("could not save config: {err}");
                 // Avoid a retry storm: only try again after the next change.
                 self.last_saved = self.config.clone();
-                self.quick.feedback = Some(quick_bar::Feedback {
+                self.quick.feedback = Some(crate::ui::quick_bar::Feedback {
                     text: format!("Could not save config: {err}"),
                     error: true,
                 });
@@ -195,6 +198,31 @@ impl EfficientTimerApp {
             self.daemon
                 .send(DaemonCommand::NtpApplySettings(self.config.ntp.clone()));
             self.last_ntp_sent = self.config.ntp.clone();
+        }
+    }
+
+    fn apply_native_frame_if_changed(&mut self, ctx: &egui::Context) {
+        if self.config.native_frame != self.native_frame {
+            self.native_frame = self.config.native_frame;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(self.native_frame));
+        }
+    }
+}
+
+/// Repaint cadence for the current display needs (zero idle spin).
+fn repaint_interval(
+    precision: Precision,
+    stopwatch_running: bool,
+    alerts_active: bool,
+    tab: Tab,
+) -> Duration {
+    if stopwatch_running || alerts_active || tab == Tab::Stopwatch || precision.has_millis() {
+        Duration::from_millis(16)
+    } else {
+        match precision {
+            Precision::HoursMinutes => Duration::from_secs(1),
+            Precision::HoursMinutesSeconds => Duration::from_millis(200),
+            Precision::HoursMinutesSecondsMillis => Duration::from_millis(16),
         }
     }
 }
@@ -212,8 +240,7 @@ impl eframe::App for EfficientTimerApp {
         }
 
         if let Some(tray) = &self.tray {
-            let actions = tray.poll();
-            for action in actions {
+            for action in tray.poll() {
                 self.handle_tray(action, ctx);
             }
         }
@@ -229,6 +256,7 @@ impl eframe::App for EfficientTimerApp {
 
         self.sync_alarms_to_config();
         self.push_ntp_settings_if_changed();
+        self.apply_native_frame_if_changed(ctx);
 
         // Remember the real window size.
         if let Some(rect) = ctx.input(|i| i.viewport().inner_rect) {
@@ -261,95 +289,123 @@ impl eframe::App for EfficientTimerApp {
         let now_local =
             DateTime::<Local>::from(shift_system_time(now_wall, self.snapshot.clock.offset_ms));
         let precision = self.precision();
+        let focused = ctx.input(|input| input.focused);
 
-        egui::Panel::top("header_panel")
+        // ---- Top chrome: titlebar, menu bar, clock & quick command ----
+        egui::Panel::top("top_chrome")
             .frame(
                 egui::Frame::new()
-                    .fill(theme::WINDOW_BG)
-                    .inner_margin(egui::Margin::symmetric(6, 4)),
+                    .fill(theme::FACE)
+                    .inner_margin(egui::Margin::same(2)),
             )
             .show(ui, |ui| {
+                if !self.native_frame {
+                    let title = format!("Efficient Timer v{}", env!("CARGO_PKG_VERSION"));
+                    let bar = widgets::titlebar(ui, &title, focused);
+                    if bar.dragged {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    if bar.double_clicked {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::Maximized(!bar.maximized));
+                    }
+                    if bar.minimize {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    }
+                    if bar.maximize {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::Maximized(!bar.maximized));
+                    }
+                    if bar.close {
+                        self.hide_requested = true;
+                    }
+                }
                 menu_bar(ui, self);
-                header::show(ui, &self.snapshot, &now_local, precision, &self.daemon);
+                widgets::etched_divider(ui);
                 ui.add_space(2.0);
-                quick_bar::show(ui, &mut self.quick, &self.daemon, &mut self.tabs.active);
+                header::show(
+                    ui,
+                    &self.snapshot,
+                    &now_local,
+                    precision,
+                    &self.daemon,
+                    &mut self.quick,
+                    &mut self.tabs.active,
+                );
                 if let Some(warning) = &self.startup_warning {
                     ui.label(
-                        egui::RichText::new(warning.as_str())
-                            .small()
-                            .color(theme::ALERT_BG),
+                        egui::RichText::new(warning)
+                            .size(10.0)
+                            .color(theme::LED_RED),
                     );
                 }
             });
 
-        egui::Panel::bottom("status_panel")
-            .frame(egui::Frame::new().fill(theme::WINDOW_BG))
+        // ---- Bottom status bar: declared BEFORE the central panel so it is
+        // always pinned to the bottom edge ----
+        egui::Panel::bottom("status_bar")
+            .frame(egui::Frame::new().fill(theme::FACE))
             .show(ui, |ui| {
                 status_bar::show(ui, &self.snapshot, self.ram_bytes, &now_local);
             });
 
+        // ---- Workspace: connected tab strip + raised body ----
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(theme::WINDOW_BG)
-                    .inner_margin(egui::Margin::same(6)),
+                    .fill(theme::FACE)
+                    .inner_margin(egui::Margin::same(3)),
             )
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for tab in Tab::ALL {
-                        if widgets::tab_button(ui, tab.label(), self.tabs.active == tab).clicked() {
-                            self.tabs.active = tab;
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("v{}  ALPHA", env!("CARGO_PKG_VERSION")))
-                                .small()
-                                .color(theme::SHADOW),
-                        );
-                    });
+                let labels: Vec<&str> = Tab::ALL.iter().map(|tab| tab.label()).collect();
+                let active = Tab::ALL
+                    .iter()
+                    .position(|tab| *tab == self.tabs.active)
+                    .unwrap_or(0);
+                let strip = widgets::tab_strip(ui, &labels, active);
+                if let Some(tab) = strip.clicked.and_then(|index| Tab::ALL.get(index)) {
+                    self.tabs.active = *tab;
+                }
+                widgets::raised_body(ui, |ui| match self.tabs.active {
+                    Tab::Timers => tabs::timers::show(
+                        ui,
+                        &mut self.tabs.timers,
+                        &self.snapshot,
+                        &self.daemon,
+                        now,
+                        &now_local,
+                        precision,
+                    ),
+                    Tab::Alarms => tabs::alarms::show(
+                        ui,
+                        &mut self.tabs.alarms,
+                        &self.snapshot,
+                        &self.daemon,
+                    ),
+                    Tab::Stopwatch => tabs::stopwatch::show(
+                        ui,
+                        &mut self.tabs.stopwatch,
+                        &self.snapshot,
+                        &self.daemon,
+                        now,
+                    ),
+                    Tab::World => tabs::world::show(
+                        ui,
+                        &mut self.tabs.world,
+                        &mut self.config,
+                        &now_local,
+                        precision,
+                    ),
+                    Tab::Settings => tabs::settings::show(
+                        ui,
+                        &mut self.tabs.settings,
+                        &self.snapshot,
+                        &mut self.config,
+                        &self.daemon,
+                    ),
                 });
-                ui.add_space(2.0);
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.tabs.active {
-                        Tab::Timers => tabs::timers::show(
-                            ui,
-                            &mut self.tabs.timers,
-                            &self.snapshot,
-                            &self.daemon,
-                            now,
-                            &now_local,
-                            precision,
-                        ),
-                        Tab::Alarms => tabs::alarms::show(
-                            ui,
-                            &mut self.tabs.alarms,
-                            &self.snapshot,
-                            &self.daemon,
-                        ),
-                        Tab::Stopwatch => tabs::stopwatch::show(
-                            ui,
-                            &mut self.tabs.stopwatch,
-                            &self.snapshot,
-                            &self.daemon,
-                            now,
-                        ),
-                        Tab::World => tabs::world::show(
-                            ui,
-                            &mut self.tabs.world,
-                            &mut self.config,
-                            &now_local,
-                            precision,
-                        ),
-                        Tab::Settings => tabs::settings::show(
-                            ui,
-                            &mut self.tabs.settings,
-                            &self.snapshot,
-                            &mut self.config,
-                            &self.daemon,
-                        ),
-                    });
+                strip.paint_selected(ui.painter());
             });
 
         if self.about_open {
@@ -358,21 +414,29 @@ impl eframe::App for EfficientTimerApp {
                 .resizable(false)
                 .open(&mut self.about_open)
                 .show(&ctx, |ui| {
-                    ui.label(egui::RichText::new("Efficient Timer").strong().size(16.0));
-                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                     ui.label(
-                        "Tactical desktop clock, alarm, timer, stopwatch and world clock suite.",
+                        egui::RichText::new("Efficient Timer")
+                            .font(theme::bold_font(14.0)),
                     );
-                    ui.label("Native Rust | eframe + egui (glow) | RFC 4330 SNTP | no telemetry");
-                    ui.add_space(4.0);
+                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.label("Tactical desktop clock, alarm, timer, stopwatch and world clock suite.");
                     ui.label(
                         egui::RichText::new(
-                            "MIT licensed - https://github.com/dp1x/efficient-timer",
+                            "Native Rust | eframe + egui (glow) | RFC 4330 SNTP | no telemetry",
                         )
-                        .small()
-                        .color(theme::SHADOW),
+                        .size(10.0),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("MIT licensed - github.com/dp1x/efficient-timer")
+                            .size(10.0)
+                            .color(theme::TEXT_MUTED),
                     );
                 });
+        }
+
+        if !self.native_frame {
+            resize_handles(ui);
         }
 
         if self.hide_requested {
@@ -383,26 +447,18 @@ impl eframe::App for EfficientTimerApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
-        // Adaptive repaint discipline. eframe never calls ui() while the window is
-        // hidden, so nothing here runs (and nothing repaints) in tray mode.
-        let interval = if self.snapshot.stopwatch.running()
-            || precision.has_millis()
-            || !self.snapshot.alerts.is_empty()
-            || self.tabs.active == Tab::Stopwatch
-        {
-            Duration::from_millis(16)
-        } else {
-            match precision {
-                Precision::HoursMinutes => Duration::from_secs(1),
-                Precision::HoursMinutesSeconds => Duration::from_millis(200),
-                Precision::HoursMinutesSecondsMillis => Duration::from_millis(16),
-            }
-        };
-        ctx.request_repaint_after(interval);
+        // eframe never calls ui() while the window is hidden, so this cadence
+        // only runs when there is something to show.
+        ctx.request_repaint_after(repaint_interval(
+            precision,
+            self.snapshot.stopwatch.running(),
+            !self.snapshot.alerts.is_empty(),
+            self.tabs.active,
+        ));
     }
 }
 
-/// Classic menu bar: File (hide/quit), View (tabs), Help (about).
+/// Classic menu bar: File (hide/quit), View (tabs, native frame), Help (about).
 fn menu_bar(ui: &mut Ui, app: &mut EfficientTimerApp) {
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
@@ -424,6 +480,8 @@ fn menu_bar(ui: &mut Ui, app: &mut EfficientTimerApp) {
                     ui.close();
                 }
             }
+            ui.separator();
+            ui.checkbox(&mut app.config.native_frame, "Native OS Frame");
         });
         ui.menu_button("Help", |ui| {
             if ui.button("About Efficient Timer").clicked() {
@@ -434,17 +492,106 @@ fn menu_bar(ui: &mut Ui, app: &mut EfficientTimerApp) {
     });
 }
 
+/// Invisible drag zones along the borderless window edges.
+fn resize_handles(ui: &mut Ui) {
+    use egui::{CursorIcon, Id, Pos2, Rect, ResizeDirection, Sense};
+
+    let screen = ui.ctx().screen_rect();
+    const T: f32 = 5.0;
+    let (l, r, t, b) = (screen.left(), screen.right(), screen.top(), screen.bottom());
+    let zones: [(ResizeDirection, Rect, CursorIcon); 8] = [
+        (
+            ResizeDirection::North,
+            Rect::from_min_max(Pos2::new(l + T, t), Pos2::new(r - T, t + T)),
+            CursorIcon::ResizeNorth,
+        ),
+        (
+            ResizeDirection::South,
+            Rect::from_min_max(Pos2::new(l + T, b - T), Pos2::new(r - T, b)),
+            CursorIcon::ResizeSouth,
+        ),
+        (
+            ResizeDirection::West,
+            Rect::from_min_max(Pos2::new(l, t + T), Pos2::new(l + T, b - T)),
+            CursorIcon::ResizeWest,
+        ),
+        (
+            ResizeDirection::East,
+            Rect::from_min_max(Pos2::new(r - T, t + T), Pos2::new(r, b - T)),
+            CursorIcon::ResizeEast,
+        ),
+        (
+            ResizeDirection::NorthWest,
+            Rect::from_min_max(Pos2::new(l, t), Pos2::new(l + T, t + T)),
+            CursorIcon::ResizeNorthWest,
+        ),
+        (
+            ResizeDirection::NorthEast,
+            Rect::from_min_max(Pos2::new(r - T, t), Pos2::new(r, t + T)),
+            CursorIcon::ResizeNorthEast,
+        ),
+        (
+            ResizeDirection::SouthWest,
+            Rect::from_min_max(Pos2::new(l, b - T), Pos2::new(l + T, b)),
+            CursorIcon::ResizeSouthWest,
+        ),
+        (
+            ResizeDirection::SouthEast,
+            Rect::from_min_max(Pos2::new(r - T, b - T), Pos2::new(r, b)),
+            CursorIcon::ResizeSouthEast,
+        ),
+    ];
+    for (index, (direction, rect, cursor)) in zones.into_iter().enumerate() {
+        let response = ui.interact(rect, Id::new(("resize-edge", index)), Sense::drag());
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(cursor);
+        }
+        if response.drag_started() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn precision_comes_from_config() {
-        // Constructing the real App needs a GPU context, so only the pure
-        // mapping between config and precision is exercised here.
-        let config = Config::default();
-        assert_eq!(config.display_precision, Precision::HoursMinutesSeconds);
-        assert!(!config.display_precision.has_millis());
+    fn repaint_cadence_follows_precision() {
+        assert_eq!(
+            repaint_interval(Precision::HoursMinutes, false, false, Tab::Timers),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            repaint_interval(Precision::HoursMinutesSeconds, false, false, Tab::Timers),
+            Duration::from_millis(200)
+        );
+        assert_eq!(
+            repaint_interval(
+                Precision::HoursMinutesSecondsMillis,
+                false,
+                false,
+                Tab::Timers
+            ),
+            Duration::from_millis(16)
+        );
+    }
+
+    #[test]
+    fn repaint_cadence_accelerates_for_live_widgets() {
+        assert_eq!(
+            repaint_interval(Precision::HoursMinutes, true, false, Tab::Timers),
+            Duration::from_millis(16)
+        );
+        assert_eq!(
+            repaint_interval(Precision::HoursMinutes, false, true, Tab::Timers),
+            Duration::from_millis(16)
+        );
+        assert_eq!(
+            repaint_interval(Precision::HoursMinutes, false, false, Tab::Stopwatch),
+            Duration::from_millis(16)
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! Persistent header: main clock, date, UTC line, NTP badge and alert banners.
+//! "Clock & Quick Command" group box: main clock, NTP status, quick input and
+//! active alert banners.
 
 use chrono::{DateTime, Local, Utc};
 use egui::{RichText, Ui};
@@ -9,67 +10,114 @@ use crate::daemon::snapshot::{AlertView, Snapshot};
 use crate::daemon::{DaemonCommand, DaemonHandle};
 use crate::format;
 
-use super::{theme, widgets};
+use super::quick_bar::QuickBarState;
+use super::tabs::Tab;
+use super::{quick_bar, theme, widgets};
 
-/// Draw the header. Alert buttons dispatch daemon commands directly.
+/// LED color and readout text for the current NTP state.
+fn ntp_readout(snapshot: &Snapshot) -> (egui::Color32, String) {
+    match snapshot.clock.state {
+        NtpState::Synced => (
+            theme::LED_GREEN,
+            format!(
+                "NTP: Synced ({})",
+                format::format_offset_ms(snapshot.clock.offset_ms)
+            ),
+        ),
+        NtpState::Syncing => (theme::LED_AMBER, "NTP: Syncing...".to_string()),
+        NtpState::Stale => (theme::LED_AMBER, "NTP: Stale".to_string()),
+        NtpState::Error => (theme::LED_RED, "NTP: Error".to_string()),
+        NtpState::Off => (theme::LED_OFF, "NTP: Off".to_string()),
+    }
+}
+
+/// Draw the header group box.
 pub fn show(
     ui: &mut Ui,
     snapshot: &Snapshot,
     now: &DateTime<Local>,
     precision: Precision,
     daemon: &DaemonHandle,
+    quick: &mut QuickBarState,
+    active_tab: &mut Tab,
 ) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(format::format_clock(now, precision))
-                .monospace()
-                .size(30.0)
-                .strong()
-                .color(theme::NAVY),
-        );
-        ui.add_space(6.0);
-        ui.vertical(|ui| {
-            ui.add_space(5.0);
-            ui.label(RichText::new(format::format_date(now)).size(12.0));
-            let utc = now.with_timezone(&Utc);
+    widgets::group_box(ui, "Clock & Quick Command", |ui| {
+        ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!(
-                    "UTC {}",
-                    format::format_clock(&utc, Precision::HoursMinutesSeconds)
-                ))
-                .monospace()
-                .size(11.0)
-                .color(theme::SHADOW),
+                RichText::new(format::format_clock(now, precision))
+                    .font(theme::bold_font(26.0))
+                    .color(theme::BLACK),
             );
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ntp_badge(ui, snapshot);
-        });
-    });
-    if !snapshot.alerts.is_empty() {
-        ui.add_space(2.0);
-        for alert in &snapshot.alerts {
-            alert_banner(ui, alert, daemon);
-        }
-    }
-}
-
-fn alert_banner(ui: &mut Ui, alert: &AlertView, daemon: &DaemonHandle) {
-    egui::Frame::new()
-        .fill(theme::ALERT_BG)
-        .inner_margin(egui::Margin::symmetric(6, 3))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.add_space(2.0);
+                ui.label(RichText::new(format::format_date(now)).font(theme::ui_font(11.0)));
+                let utc = now.with_timezone(&Utc);
                 ui.label(
                     RichText::new(format!(
-                        "{}  {}  ({} ring)",
-                        alert.kind.label(),
-                        alert.label,
-                        alert.fired_at.format("%H:%M")
+                        "UTC {}",
+                        format::format_clock(&utc, Precision::HoursMinutesSeconds)
                     ))
-                    .color(theme::ALERT_TEXT)
-                    .strong()
-                    .monospace(),
+                    .font(theme::mono_font(10.0))
+                    .color(theme::TEXT_MUTED),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let ntp_enabled = snapshot.clock.state != NtpState::Off
+                    || snapshot.clock.offset_ms != 0;
+                let sync = widgets::button_enabled(ui, "Sync", true);
+                let sync = if ntp_enabled {
+                    sync
+                } else {
+                    sync.on_hover_text("Enable NTP in Settings to synchronize")
+                };
+                if sync.clicked() {
+                    daemon.send(DaemonCommand::NtpSyncNow);
+                }
+                let (led_color, text) = ntp_readout(snapshot);
+                let response =
+                    ui.label(RichText::new(text).font(theme::mono_font(10.0)).color(theme::BLACK));
+                let mut tooltip = String::from("NTP time synchronization");
+                if let Some(server) = &snapshot.clock.server {
+                    tooltip = format!("Server: {server}");
+                }
+                if snapshot.clock.state.has_offset() {
+                    tooltip = format!("{tooltip}\nRTT: {} ms", snapshot.clock.rtt_ms);
+                }
+                if let Some(error) = &snapshot.clock.last_error {
+                    tooltip = format!("{tooltip}\nLast error: {error}");
+                }
+                let _ = response.on_hover_text(tooltip);
+                widgets::led(ui, led_color);
+            });
+        });
+        ui.add_space(1.0);
+        quick_bar::show(ui, quick, daemon, active_tab);
+        if !snapshot.alerts.is_empty() {
+            ui.add_space(2.0);
+            for alert in &snapshot.alerts {
+                alert_row(ui, alert, daemon);
+            }
+        }
+    });
+}
+
+fn alert_row(ui: &mut Ui, alert: &AlertView, daemon: &DaemonHandle) {
+    let fill = if alert.kind == crate::daemon::snapshot::AlertKind::Alarm {
+        theme::ALERT_BG_HOT
+    } else {
+        theme::ALERT_BG
+    };
+    let inner = egui::Frame::new()
+        .fill(fill)
+        .inner_margin(egui::Margin::symmetric(5, 2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                widgets::led(ui, theme::LED_RED);
+                ui.label(
+                    RichText::new(format!("{}  {}", alert.kind.label(), alert.label))
+                        .font(theme::bold_font(11.0))
+                        .color(theme::BLACK),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::button(ui, "Snooze 5m").clicked() {
@@ -81,23 +129,5 @@ fn alert_banner(ui: &mut Ui, alert: &AlertView, daemon: &DaemonHandle) {
                 });
             });
         });
-}
-
-fn ntp_badge(ui: &mut Ui, snapshot: &Snapshot) {
-    let clock = &snapshot.clock;
-    let (text, color) = match clock.state {
-        NtpState::Synced => (
-            format!(
-                "NTP SYNCED  {}  RTT {} ms",
-                format::format_offset_ms(clock.offset_ms),
-                clock.rtt_ms
-            ),
-            theme::OK_GREEN,
-        ),
-        NtpState::Syncing => ("NTP SYNCING".to_string(), theme::WARN_AMBER),
-        NtpState::Stale => ("NTP STALE".to_string(), theme::WARN_AMBER),
-        NtpState::Error => ("NTP ERROR".to_string(), theme::ALERT_BG),
-        NtpState::Off => ("NTP OFF".to_string(), theme::SHADOW),
-    };
-    widgets::pill(ui, &text, color);
+    theme::paint_sunken_border(ui.painter(), inner.response.rect);
 }

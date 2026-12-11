@@ -209,6 +209,8 @@ pub struct Config {
     pub world_clocks: Vec<String>,
     /// Last size of the main window, in logical points.
     pub window_size: Option<[f32; 2]>,
+    /// Use the native OS window frame instead of the classic custom chrome.
+    pub native_frame: bool,
 }
 
 impl Default for Config {
@@ -223,6 +225,7 @@ impl Default for Config {
                 "Asia/Tokyo".to_string(),
             ],
             window_size: None,
+            native_frame: false,
         }
     }
 }

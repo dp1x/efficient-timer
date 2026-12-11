@@ -26,6 +26,9 @@ use super::snapshot::{
 
 /// A wall-clock discontinuity larger than this is treated as sleep or clock change.
 pub const JUMP_THRESHOLD: Duration = Duration::from_secs(2);
+/// An NTP query that has not produced a result after this long is abandoned so the
+/// clock state can never hang in `Syncing`.
+pub const NTP_IN_FLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Snooze duration offered by the alert banner.
 pub const SNOOZE: Duration = Duration::from_secs(5 * 60);
 
@@ -138,6 +141,8 @@ pub struct Engine {
     jump: JumpDetector,
     schedule: NtpSchedule,
     ntp_in_flight: bool,
+    /// When the in-flight NTP query was issued (for the timeout guard).
+    ntp_started: Option<Instant>,
     started: Instant,
     ticks: u64,
 }
@@ -153,10 +158,7 @@ impl Engine {
             alarm.compute_next(now_local);
             alarms.push(alarm);
         }
-        let mut clock = ClockSource::default();
-        if config.ntp.mode != NtpMode::Off {
-            clock.begin_sync();
-        }
+        let clock = ClockSource::default();
         Self {
             timers: Vec::new(),
             alarms,
@@ -167,6 +169,7 @@ impl Engine {
             jump: JumpDetector::new(now, wall),
             schedule: NtpSchedule::new(config.ntp.clone(), now),
             ntp_in_flight: false,
+            ntp_started: None,
             started: now,
             ticks: 0,
         }
@@ -297,7 +300,17 @@ impl Engine {
             self.push_alert(AlertKind::Alarm, source_id, label, &mut effects, sound);
         }
 
-        // NTP polling.
+        // NTP polling. Abandon queries that never produced a result so the clock
+        // state can never hang in `Syncing`.
+        if let Some(started) = self.ntp_started {
+            if now.saturating_duration_since(started) > NTP_IN_FLIGHT_TIMEOUT {
+                warn!("NTP query timed out without a result; resetting state");
+                self.ntp_in_flight = false;
+                self.ntp_started = None;
+                self.clock.fail("NTP request timed out");
+                self.schedule.on_result(now, false);
+            }
+        }
         if !self.ntp_in_flight && self.schedule.is_due(now) {
             self.start_ntp(now, &mut effects);
         }
@@ -314,6 +327,7 @@ impl Engine {
             }
         };
         self.ntp_in_flight = true;
+        self.ntp_started = Some(now);
         self.schedule.mark_in_flight();
         self.clock.begin_sync();
         effects.push(Effect::StartNtp { server: spec });
@@ -444,7 +458,8 @@ impl Engine {
                 }
             }
             DaemonCommand::NtpSyncNow => {
-                if !self.ntp_in_flight {
+                // Off mode means zero network traffic; manual sync is refused there.
+                if !self.ntp_in_flight && self.schedule.mode() != NtpMode::Off {
                     self.schedule.request_now(now);
                     self.start_ntp(now, &mut effects);
                 }
@@ -458,6 +473,11 @@ impl Engine {
             }
             DaemonCommand::NtpResult { server, result } => {
                 self.ntp_in_flight = false;
+                self.ntp_started = None;
+                if self.schedule.mode() == NtpMode::Off {
+                    // A late reply after the user disabled NTP: discard it.
+                    return effects;
+                }
                 match result {
                     Ok(sample) => {
                         info!(
@@ -654,6 +674,10 @@ impl Engine {
 
     pub fn stopwatch_running(&self) -> bool {
         self.stopwatch.running()
+    }
+
+    pub fn ntp_in_flight(&self) -> bool {
+        self.ntp_in_flight
     }
 }
 
@@ -867,6 +891,25 @@ mod tests {
             wall,
         );
         assert_eq!(e.clock().state(), crate::clock::NtpState::Stale);
+    }
+
+    #[test]
+    fn ntp_query_times_out_instead_of_hanging_in_syncing() {
+        let mut e = engine(&Config::default());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        // The startup query becomes due after STARTUP_DELAY and is dispatched.
+        let effects = e.tick(now + Duration::from_secs(5), wall + Duration::from_secs(5));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::StartNtp { .. })));
+        assert!(e.ntp_in_flight());
+        assert_eq!(e.clock().state(), crate::clock::NtpState::Syncing);
+        // No result ever arrives: the in-flight guard must reset the state.
+        e.tick(now + Duration::from_secs(20), wall + Duration::from_secs(20));
+        assert!(!e.ntp_in_flight());
+        assert_ne!(e.clock().state(), crate::clock::NtpState::Syncing);
+        assert!(e.clock().last_error().is_some());
     }
 
     #[test]

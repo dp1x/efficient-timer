@@ -1,4 +1,4 @@
-//! Settings tab: display precision, NTP synchronization suite, sound and about.
+//! Settings tab: display precision, NTP suite, alerts and about.
 
 use chrono::{DateTime, Local};
 use egui::{RichText, TextEdit, Ui};
@@ -24,141 +24,196 @@ pub fn show(
     config: &mut Config,
     daemon: &DaemonHandle,
 ) {
-    widgets::section(ui, "Display Precision");
-    for precision in Precision::ALL {
-        ui.radio_value(
-            &mut config.display_precision,
-            precision,
-            format!("{} - {}", precision.label(), precision.description()),
-        );
-    }
-    if config.display_precision.has_millis() && config.ntp.mode == NtpMode::Off {
-        ui.add_space(2.0);
-        egui::Frame::new()
-            .fill(egui::Color32::from_rgb(0xFF, 0xF4, 0xC0))
-            .stroke(egui::Stroke::new(1.0, theme::WARN_AMBER))
-            .inner_margin(egui::Margin::symmetric(6, 4))
+    let size = ui.available_size();
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(
-                            "Millisecond precision enabled: enable NTP synchronization below to prevent local crystal drift",
-                        )
-                        .color(theme::WARN_AMBER)
-                        .small(),
-                    );
-                    if widgets::button(ui, "Enable Auto NTP").clicked() {
-                        config.ntp.mode = NtpMode::Automatic;
-                    }
-                });
+                display_group(ui, config);
+                ntp_group(ui, config, snapshot, daemon);
+                alerts_group(ui, daemon);
+                about_group(ui);
             });
-    }
+    });
+}
 
-    widgets::section(ui, "NTP Time Synchronization");
-    for mode in NtpMode::ALL {
-        ui.radio_value(
-            &mut config.ntp.mode,
-            mode,
-            format!("{} - {}", mode.label(), mode.description()),
-        );
-    }
-    match config.ntp.mode {
-        NtpMode::SemiAutomatic => {
-            ui.horizontal(|ui| {
-                ui.label("Sync every");
-                ui.add(
-                    egui::DragValue::new(&mut config.ntp.semi_interval_minutes)
-                        .range(1..=1440)
-                        .suffix(" min"),
-                );
-            });
+fn display_group(ui: &mut Ui, config: &mut Config) {
+    widgets::group_box(ui, "Display Precision", |ui| {
+        for precision in Precision::ALL {
+            if widgets::radio(
+                ui,
+                config.display_precision == precision,
+                &format!("{} - {}", precision.label(), precision.description()),
+            )
+            .clicked()
+            {
+                config.display_precision = precision;
+            }
         }
-        NtpMode::Automatic => {
-            ui.horizontal(|ui| {
-                ui.label("Base interval");
-                ui.add(
-                    egui::DragValue::new(&mut config.ntp.auto_interval_minutes)
-                        .range(1..=240)
-                        .suffix(" min"),
-                );
-                ui.label(
-                    RichText::new("(backs off on failure, resyncs after sleep/wake)")
-                        .small()
-                        .color(theme::SHADOW),
-                );
-            });
-        }
-        NtpMode::Off => {}
-    }
-    ui.horizontal(|ui| {
-        ui.label("Server");
-        for choice in NtpServerChoice::ALL {
-            ui.radio_value(&mut config.ntp.server, choice, choice.label());
+        if config.display_precision.has_millis() && config.ntp.mode == NtpMode::Off {
+            ui.add_space(2.0);
+            let inner = egui::Frame::new()
+                .fill(theme::ALERT_BG)
+                .inner_margin(egui::Margin::symmetric(5, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        widgets::led(ui, theme::LED_RED);
+                        ui.label(
+                            RichText::new(
+                                "Millisecond precision enabled: enable NTP synchronization below to prevent local crystal drift",
+                            )
+                            .size(10.0),
+                        );
+                        if widgets::button(ui, "Enable Auto NTP").clicked() {
+                            config.ntp.mode = NtpMode::Automatic;
+                        }
+                    });
+                });
+            theme::paint_sunken_border(ui.painter(), inner.response.rect);
         }
     });
-    if config.ntp.server == NtpServerChoice::Custom {
+}
+
+fn ntp_group(ui: &mut Ui, config: &mut Config, snapshot: &Snapshot, daemon: &DaemonHandle) {
+    widgets::group_box(ui, "NTP Time Synchronization", |ui| {
+        for mode in NtpMode::ALL {
+            if widgets::radio(
+                ui,
+                config.ntp.mode == mode,
+                &format!("{} - {}", mode.label(), mode.description()),
+            )
+            .clicked()
+            {
+                config.ntp.mode = mode;
+            }
+        }
+        match config.ntp.mode {
+            NtpMode::SemiAutomatic => {
+                ui.horizontal(|ui| {
+                    ui.label("Sync every");
+                    ui.add(
+                        egui::DragValue::new(&mut config.ntp.semi_interval_minutes)
+                            .range(1..=1440)
+                            .suffix(" min"),
+                    );
+                });
+            }
+            NtpMode::Automatic => {
+                ui.horizontal(|ui| {
+                    ui.label("Base interval");
+                    ui.add(
+                        egui::DragValue::new(&mut config.ntp.auto_interval_minutes)
+                            .range(1..=240)
+                            .suffix(" min"),
+                    );
+                    ui.label(
+                        RichText::new("(backs off on failure)")
+                            .size(10.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                });
+            }
+            NtpMode::Off => {
+                ui.label(
+                    RichText::new("No network traffic; the local clock is used as-is.")
+                        .size(10.0)
+                        .color(theme::TEXT_MUTED),
+                );
+            }
+        }
         ui.horizontal(|ui| {
-            ui.label("Endpoint");
-            ui.add(
-                TextEdit::singleline(&mut config.ntp.custom_server)
-                    .desired_width(220.0)
-                    .hint_text("hostname, hostname:port or IP"),
+            ui.label("Server");
+            for choice in NtpServerChoice::ALL {
+                if widgets::radio(ui, config.ntp.server == choice, choice.label()).clicked() {
+                    config.ntp.server = choice;
+                }
+            }
+        });
+        if config.ntp.server == NtpServerChoice::Custom {
+            ui.horizontal(|ui| {
+                ui.label("Endpoint");
+                ui.add(
+                    TextEdit::singleline(&mut config.ntp.custom_server)
+                        .desired_width(200.0)
+                        .hint_text("hostname, hostname:port or IP"),
+                );
+            });
+            match config.ntp.server_spec() {
+                Ok((host, port)) => {
+                    ui.label(
+                        RichText::new(format!("Resolves to {host}:{port}"))
+                            .size(10.0)
+                            .color(theme::OK_GREEN),
+                    );
+                }
+                Err(err) => {
+                    ui.label(RichText::new(err).size(10.0).color(theme::LED_RED));
+                }
+            }
+        }
+        ui.horizontal(|ui| {
+            let can_sync = config.ntp.mode != NtpMode::Off;
+            if widgets::button_enabled(ui, "Sync Now", can_sync).clicked() && can_sync {
+                daemon.send(DaemonCommand::NtpSyncNow);
+            }
+            if widgets::icon_button(ui, IconKind::Sync, can_sync, "Query the NTP server now")
+                .clicked()
+                && can_sync
+            {
+                daemon.send(DaemonCommand::NtpSyncNow);
+            }
+            if !can_sync {
+                ui.label(
+                    RichText::new("(enable a sync mode first)")
+                        .size(10.0)
+                        .color(theme::TEXT_MUTED),
+                );
+            }
+        });
+        ui.label(
+            RichText::new(sync_status(snapshot))
+                .size(10.0)
+                .color(theme::TEXT_MUTED),
+        );
+    });
+}
+
+fn alerts_group(ui: &mut Ui, daemon: &DaemonHandle) {
+    widgets::group_box(ui, "Alerts", |ui| {
+        ui.horizontal(|ui| {
+            if widgets::button(ui, "Test Alert Chime").clicked() {
+                daemon.send(DaemonCommand::PreviewSound(None));
+            }
+            widgets::icon_button(ui, IconKind::Bell, true, "Play the alert chime");
+            ui.label(
+                RichText::new("Alerts also post a desktop notification; audio degrades to visual when no device exists.")
+                    .size(10.0)
+                    .color(theme::TEXT_MUTED),
             );
         });
-        match config.ntp.server_spec() {
-            Ok((host, port)) => {
-                ui.label(
-                    RichText::new(format!("Resolves to {host}:{port}"))
-                        .small()
-                        .color(theme::OK_GREEN),
-                );
-            }
-            Err(err) => {
-                ui.label(RichText::new(err).small().color(theme::ALERT_BG));
-            }
-        }
-    }
-    ui.horizontal(|ui| {
-        if widgets::button(ui, "Sync Now").clicked() {
-            daemon.send(DaemonCommand::NtpSyncNow);
-        }
-        if widgets::icon_button(ui, IconKind::Sync, true, "Query the NTP server now").clicked() {
-            daemon.send(DaemonCommand::NtpSyncNow);
-        }
-        ui.label(RichText::new(sync_status(snapshot)).small());
     });
-    if config.ntp.mode == NtpMode::Off {
+}
+
+fn about_group(ui: &mut Ui) {
+    widgets::group_box(ui, "About", |ui| {
+        ui.label(
+            RichText::new("Efficient Timer")
+                .font(theme::bold_font(12.0))
+                .color(theme::BLACK),
+        );
+        ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
         ui.label(
             RichText::new(
-                "NTP is off: the local system clock is used as-is (manual sync still works).",
+                "Native Rust tactical clock suite - eframe/egui (glow), RFC 4330 SNTP, no telemetry.",
             )
-            .small()
-            .color(theme::SHADOW),
+            .size(10.0),
         );
-    }
-
-    widgets::section(ui, "Alerts");
-    ui.horizontal(|ui| {
-        if widgets::button(ui, "Test chime").clicked() {
-            daemon.send(DaemonCommand::PreviewSound(None));
-        }
         ui.label(
-            RichText::new("Alerts also post a desktop notification; audio degrades to visual when no device exists.")
-                .small()
-                .color(theme::SHADOW),
+            RichText::new("MIT licensed - github.com/dp1x/efficient-timer")
+                .size(10.0)
+                .color(theme::TEXT_MUTED),
         );
     });
-
-    widgets::section(ui, "About");
-    ui.label(format!(
-        "Efficient Timer {} - single-binary native Rust desktop clock, alarm, timer, stopwatch and world clock suite.",
-        env!("CARGO_PKG_VERSION")
-    ));
-    ui.label(
-        RichText::new("Monotonic timing daemon | RFC 4330 SNTP | no telemetry")
-            .small()
-            .color(theme::SHADOW),
-    );
 }
 
 fn sync_status(snapshot: &Snapshot) -> String {
@@ -168,10 +223,7 @@ fn sync_status(snapshot: &Snapshot) -> String {
         parts.push(format!("Server: {server}"));
     }
     if clock.state.has_offset() {
-        parts.push(format!(
-            "Offset: {}",
-            format::format_offset_ms(clock.offset_ms)
-        ));
+        parts.push(format!("Offset: {}", format::format_offset_ms(clock.offset_ms)));
         parts.push(format!("RTT: {} ms", clock.rtt_ms));
     }
     if let Some(last) = clock.last_sync_wall {

@@ -1,4 +1,4 @@
-//! Hourglass-style quick command bar: `25m`, `14:30`, `dubai to tokyo`.
+//! Quick command input: `25m`, `14:30`, `dubai to tokyo`.
 
 use chrono::{Offset, Utc};
 use chrono_tz::Tz;
@@ -27,18 +27,19 @@ pub struct QuickBarState {
     pub feedback: Option<Feedback>,
 }
 
-/// Draw the quick bar. Enter or [Run] executes the command.
+/// Draw the quick command row plus feedback line.
 pub fn show(ui: &mut Ui, state: &mut QuickBarState, daemon: &DaemonHandle, active_tab: &mut Tab) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Quick:").strong());
+        ui.label(RichText::new("Quick:").font(theme::ui_font(12.0)));
+        let input_width = (ui.available_width() - 48.0).max(60.0);
         let response = ui.add(
             TextEdit::singleline(&mut state.input)
-                .hint_text("25m | 1h 30m 10s | 14:30 | dubai to tokyo")
-                .desired_width(330.0)
+                .hint_text("25m | 14:30 | dubai to tokyo")
+                .desired_width(input_width)
                 .font(egui::TextStyle::Monospace),
         );
         let run = widgets::button(ui, "Run");
-        let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let submitted = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
         if run.clicked() || submitted {
             execute(state, daemon, active_tab);
             response.request_focus();
@@ -47,23 +48,19 @@ pub fn show(ui: &mut Ui, state: &mut QuickBarState, daemon: &DaemonHandle, activ
     match &state.feedback {
         Some(feedback) => {
             let color = if feedback.error {
-                theme::ALERT_BG
+                theme::LED_RED
             } else {
-                theme::OK_GREEN
+                theme::OK_GREEN_SHADED
             };
-            ui.label(
-                RichText::new(feedback.text.as_str())
-                    .size(11.0)
-                    .color(color),
-            );
+            ui.label(RichText::new(&feedback.text).size(10.0).color(color));
         }
         None => {
             ui.label(
                 RichText::new(
-                    "Duration starts a timer, HH:MM sets an alarm, 'city to city' previews an offset.",
+                    "Duration = timer, HH:MM = alarm, 'city to city' = offset preview",
                 )
-                .size(11.0)
-                .color(theme::SHADOW),
+                .size(10.0)
+                .color(theme::TEXT_MUTED),
             );
         }
     }
@@ -84,6 +81,7 @@ fn execute(state: &mut QuickBarState, daemon: &DaemonHandle, active_tab: &mut Ta
                 error: false,
             });
             state.input.clear();
+            *active_tab = Tab::Timers;
         }
         Ok(QuickCommand::Alarm { hour, minute }) => {
             daemon.send(DaemonCommand::AlarmAdd(AlarmSpec {
@@ -100,6 +98,7 @@ fn execute(state: &mut QuickBarState, daemon: &DaemonHandle, active_tab: &mut Ta
                 error: false,
             });
             state.input.clear();
+            *active_tab = Tab::Alarms;
         }
         Ok(QuickCommand::ZonePair { from, to }) => match zone_preview(from, to) {
             Some(text) => {
@@ -129,8 +128,8 @@ fn zone_preview(from: &CityEntry, to: &CityEntry) -> Option<String> {
     let now = Utc::now();
     let from_local = now.with_timezone(&from_tz);
     let to_local = now.with_timezone(&to_tz);
-    let diff_secs =
-        to_local.offset().fix().local_minus_utc() - from_local.offset().fix().local_minus_utc();
+    let diff_secs = to_local.offset().fix().local_minus_utc()
+        - from_local.offset().fix().local_minus_utc();
     let sign = if diff_secs < 0 { '-' } else { '+' };
     let abs = diff_secs.unsigned_abs();
     Some(format!(

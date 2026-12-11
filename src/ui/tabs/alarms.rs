@@ -1,4 +1,4 @@
-//! Alarms tab: recurring alarms with repeat days, snooze and per-alarm sound.
+//! Alarms tab: create controls and the alarm ListView.
 
 use chrono::{DateTime, Local};
 use egui::{RichText, TextEdit, Ui};
@@ -6,10 +6,10 @@ use egui::{RichText, TextEdit, Ui};
 use crate::daemon::snapshot::Snapshot;
 use crate::daemon::{AlarmSpec, DaemonCommand, DaemonHandle};
 
-use crate::ui::widgets::IconKind;
+use crate::ui::widgets::{ColumnWidth, IconKind};
 use crate::ui::{theme, widgets};
 
-const DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DAY_NAMES: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
 const DAY_LETTERS: [char; 7] = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 /// Alarms tab UI state.
@@ -38,129 +38,144 @@ impl Default for AlarmsState {
 
 /// Draw the alarms tab.
 pub fn show(ui: &mut Ui, state: &mut AlarmsState, snapshot: &Snapshot, daemon: &DaemonHandle) {
-    ui.horizontal(|ui| {
-        ui.label("Time");
-        ui.add(
-            TextEdit::singleline(&mut state.time_input)
-                .desired_width(54.0)
-                .font(egui::TextStyle::Monospace),
-        );
-        ui.label("Label");
-        ui.add(TextEdit::singleline(&mut state.label).desired_width(130.0));
-        ui.label("Snooze");
-        ui.add(
-            egui::DragValue::new(&mut state.snooze)
-                .range(1..=60)
-                .suffix(" min"),
-        );
-        if widgets::button(ui, "Add Alarm").clicked() {
-            add_alarm(state, daemon);
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label("Repeat");
-        for (index, name) in DAY_NAMES.iter().enumerate() {
-            if ui.selectable_label(state.days[index], *name).clicked() {
-                state.days[index] = !state.days[index];
-            }
-        }
-        ui.label(
-            RichText::new("(none selected = fire once)")
-                .small()
-                .color(theme::SHADOW),
-        );
-    });
-    ui.horizontal(|ui| {
-        ui.label("Sound");
-        ui.add(
-            TextEdit::singleline(&mut state.sound_input)
-                .desired_width(240.0)
-                .hint_text("default chime, or path to .wav/.ogg/.mp3"),
-        );
-        if widgets::icon_button(ui, IconKind::Sound, true, "Preview sound").clicked() {
-            let text = state.sound_input.trim();
-            daemon.send(DaemonCommand::PreviewSound(if text.is_empty() {
-                None
-            } else {
-                Some(std::path::PathBuf::from(text))
-            }));
-        }
-    });
-    if let Some(error) = &state.error {
-        ui.label(RichText::new(error.as_str()).color(theme::ALERT_BG).small());
-    }
-    ui.add_space(4.0);
-
-    widgets::table_frame(ui, |ui| {
+    widgets::group_box(ui, "Create Alarm", |ui| {
         ui.horizontal(|ui| {
-            widgets::header_cell(ui, "On", 30.0);
-            widgets::header_cell(ui, "Time", 56.0);
-            widgets::header_cell(ui, "Label", 140.0);
-            widgets::header_cell(ui, "Repeat", 90.0);
-            widgets::header_cell(ui, "Snooze", 55.0);
-            widgets::header_cell(ui, "Next", 115.0);
-            widgets::header_cell(ui, "Sound", 140.0);
-            widgets::header_cell(ui, "Controls", 30.0);
+            ui.label("Time");
+            ui.add(
+                TextEdit::singleline(&mut state.time_input)
+                    .desired_width(46.0)
+                    .font(egui::TextStyle::Monospace),
+            );
+            ui.label("Label");
+            ui.add(
+                TextEdit::singleline(&mut state.label)
+                    .desired_width((ui.available_width() - 160.0).max(40.0)),
+            );
+            ui.label("Snooze");
+            ui.add(
+                egui::DragValue::new(&mut state.snooze)
+                    .range(1..=60)
+                    .suffix(" min"),
+            );
+            if widgets::button(ui, "Add Alarm").clicked() {
+                add_alarm(state, daemon);
+            }
         });
-        if snapshot.alarms.is_empty() {
-            ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            ui.label("Repeat");
+            for (index, name) in DAY_NAMES.iter().enumerate() {
+                if widgets::toggle_button(ui, name, state.days[index]).clicked() {
+                    state.days[index] = !state.days[index];
+                }
+            }
             ui.label(
-                RichText::new("No alarms yet - add one above or type '07:00' in the Quick bar.")
-                    .italics()
-                    .color(theme::SHADOW),
+                RichText::new("(none = fire once)")
+                    .size(10.0)
+                    .color(theme::TEXT_MUTED),
             );
-        }
-        for alarm in &snapshot.alarms {
-            let row = ui
-                .horizontal(|ui| {
-                    let mut enabled = alarm.enabled;
-                    if ui.checkbox(&mut enabled, "").changed() {
-                        daemon.send(DaemonCommand::AlarmSetEnabled(alarm.id, enabled));
-                    }
-                    widgets::cell(
-                        ui,
-                        &format!("{:02}:{:02}", alarm.hour, alarm.minute),
-                        56.0,
-                        true,
-                        false,
-                    );
-                    widgets::cell(ui, &alarm.label, 140.0, false, false);
-                    widgets::cell(ui, &repeat_label(&alarm.days), 90.0, false, false);
-                    widgets::cell(
-                        ui,
-                        &format!("{} min", alarm.snooze_minutes),
-                        55.0,
-                        true,
-                        false,
-                    );
-                    let next = match (alarm.snoozed_until, alarm.next_fire) {
-                        (Some(snoozed), _) => format!("Snooze {}", snoozed.format("%H:%M")),
-                        (None, Some(next)) => format!("{}", next.format("%a %H:%M")),
-                        (None, None) => "-".to_string(),
-                    };
-                    widgets::cell(ui, &next, 115.0, true, false);
-                    let sound = alarm
-                        .sound
-                        .as_ref()
-                        .map(|path| {
-                            path.file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| path.display().to_string())
-                        })
-                        .unwrap_or_else(|| "chime".to_string());
-                    widgets::cell(ui, &sound, 140.0, false, false);
-                    if widgets::icon_button(ui, IconKind::Delete, true, "Delete alarm").clicked() {
-                        daemon.send(DaemonCommand::AlarmDelete(alarm.id));
-                    }
-                })
-                .response;
-            ui.painter().hline(
-                row.rect.x_range(),
-                row.rect.bottom() + 1.0,
-                egui::Stroke::new(1.0, theme::ROW_TINT),
+        });
+        ui.horizontal(|ui| {
+            ui.label("Sound");
+            ui.add(
+                TextEdit::singleline(&mut state.sound_input)
+                    .desired_width((ui.available_width() - 30.0).max(40.0))
+                    .hint_text("default chime, or path to .wav/.ogg/.mp3"),
             );
+            if widgets::icon_button(ui, IconKind::Sound, true, "Preview sound").clicked() {
+                let text = state.sound_input.trim();
+                daemon.send(DaemonCommand::PreviewSound(if text.is_empty() {
+                    None
+                } else {
+                    Some(std::path::PathBuf::from(text))
+                }));
+            }
+        });
+        if let Some(error) = &state.error {
+            ui.label(RichText::new(error).color(theme::LED_RED).size(10.0));
         }
     });
+
+    let title = format!("Alarms · {}", snapshot.alarms.len());
+    let remaining = ui.available_size();
+    ui.allocate_ui_with_layout(
+        remaining,
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            widgets::group_box(ui, &title, |ui| {
+                widgets::table_well(ui, |ui| {
+                    let columns = widgets::resolve_columns(
+                        ui.available_width() - widgets::SCROLLBAR_RESERVE,
+                        &[
+                            ("On", ColumnWidth::Fixed(22.0)),
+                            ("Time", ColumnWidth::Fixed(40.0)),
+                            ("Label", ColumnWidth::Stretch),
+                            ("Repeat", ColumnWidth::Fixed(56.0)),
+                            ("Next", ColumnWidth::Fixed(66.0)),
+                            ("", ColumnWidth::Fixed(22.0)),
+                        ],
+                    );
+                    widgets::list_header(ui, &columns);
+                    egui::ScrollArea::vertical()
+                        .scroll_bar_visibility(
+                            egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                        )
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if snapshot.alarms.is_empty() {
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(
+                                        "No alarms - add one above or type 07:00 in Quick.",
+                                    )
+                                    .italics()
+                                    .size(11.0)
+                                    .color(theme::TEXT_MUTED),
+                                );
+                            }
+                            for (index, alarm) in snapshot.alarms.iter().enumerate() {
+                                widgets::table_row(ui, index % 2 == 1, |ui| {
+                                    let mut enabled = alarm.enabled;
+                                    if widgets::checkbox(ui, &mut enabled, "").clicked() {
+                                        daemon.send(DaemonCommand::AlarmSetEnabled(
+                                            alarm.id,
+                                            enabled,
+                                        ));
+                                    }
+                                    widgets::cell(
+                                        ui,
+                                        &format!("{:02}:{:02}", alarm.hour, alarm.minute),
+                                        columns[1].1,
+                                        true,
+                                        false,
+                                    );
+                                    widgets::cell(ui, &alarm.label, columns[2].1, false, false);
+                                    widgets::cell(
+                                        ui,
+                                        &repeat_label(&alarm.days),
+                                        columns[3].1,
+                                        false,
+                                        false,
+                                    );
+                                    let next = match (alarm.snoozed_until, alarm.next_fire) {
+                                        (Some(snoozed), _) => {
+                                            format!("Snooze {}", snoozed.format("%H:%M"))
+                                        }
+                                        (None, Some(next)) => next.format("%a %H:%M").to_string(),
+                                        (None, None) => "-".to_string(),
+                                    };
+                                    widgets::cell(ui, &next, columns[4].1, true, false);
+                                    if widgets::icon_button(ui, IconKind::Delete, true, "Delete")
+                                        .clicked()
+                                    {
+                                        daemon.send(DaemonCommand::AlarmDelete(alarm.id));
+                                    }
+                                });
+                            }
+                        });
+                });
+            });
+        },
+    );
 }
 
 fn repeat_label(days: &[bool; 7]) -> String {

@@ -27,8 +27,10 @@ fn main() -> eframe::Result {
 
     let viewport = egui::ViewportBuilder::default()
         .with_title("Efficient Timer")
-        .with_inner_size(config.window_size.unwrap_or([1020.0, 680.0]))
-        .with_min_inner_size([900.0, 520.0])
+        .with_inner_size(config.window_size.unwrap_or([560.0, 540.0]))
+        .with_min_inner_size([480.0, 440.0])
+        .with_decorations(config.native_frame)
+        .with_resizable(true)
         .with_icon(egui::IconData {
             rgba: efficient_timer::icon::clock_icon_rgba(64),
             width: 64,
