@@ -228,7 +228,7 @@ fn run_daemon(
                 let now = Instant::now();
                 let wall = SystemTime::now();
                 let effects = engine.handle(other, now, wall);
-                apply_effects(effects, &audio, &ntp, &cmd_tx);
+                apply_effects(effects, &audio, &ntp, &cmd_tx, &ctx, &ui_visible);
                 dirty = true;
             }
         }

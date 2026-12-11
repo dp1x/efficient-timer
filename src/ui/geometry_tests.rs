@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
+use chrono::Local;
 use egui::{Pos2, Rect, Vec2};
 
 use crate::clock::NtpState;
@@ -21,8 +21,9 @@ use crate::mem::MemoryReport;
 use crate::timing::stopwatch::Lap;
 use crate::ui::tabs::{self, Tab};
 
-use super::widgets::probe::{self, Entry, Kind};
+use super::widgets::probe::{self, Entry};
 use super::{header, quick_bar::QuickBarState, status_bar, theme, widgets};
+use widgets::Kind;
 
 /// The real window minimum (480x440), the audited minimum (520x480) and the
 /// standard size (680x560).
@@ -464,6 +465,6 @@ fn every_tab_lays_out_cleanly_at_every_supported_size() {
 fn probe_is_platform_independent() {
     // Sanity: the harness itself must not depend on system fonts.
     let ctx = test_context();
-    let fonts = ctx.fonts(|fonts| fonts.families().count());
-    assert!(fonts > 0, "at least one font family must be registered");
+    let families = ctx.fonts(|fonts| fonts.families().len());
+    assert!(families > 0, "at least one font family must be registered");
 }
