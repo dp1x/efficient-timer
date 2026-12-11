@@ -15,7 +15,7 @@ use crate::clock::shift_system_time;
 use crate::config::{AlarmConfig, Config, NtpConfig, Precision};
 use crate::daemon::snapshot::Snapshot;
 use crate::daemon::{DaemonCommand, DaemonHandle};
-use crate::mem;
+use crate::mem::{self, MemoryReport};
 use crate::tray::{spawn_tray, TrayAction, TrayHandle};
 use crate::ui::header;
 use crate::ui::quick_bar::QuickBarState;
@@ -25,7 +25,7 @@ use crate::ui::{theme, widgets};
 
 /// Debounce before a changed config is persisted.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(600);
-/// How often the RAM figure is refreshed.
+/// How often the memory figures are refreshed.
 const RAM_REFRESH: Duration = Duration::from_secs(2);
 
 /// The eframe application.
@@ -47,13 +47,15 @@ pub struct EfficientTimerApp {
     quit: bool,
     /// A "Hide to Tray" was requested this frame.
     hide_requested: bool,
+    /// Hide in the tray on the first frame (Start Minimized).
+    start_hidden_pending: bool,
     /// Whether the About dialog is open.
     about_open: bool,
     /// Mirror of `config.native_frame` used to detect changes.
     native_frame: bool,
     ui_visible: Arc<AtomicBool>,
     startup_warning: Option<String>,
-    ram_bytes: Option<u64>,
+    memory: Option<MemoryReport>,
     ram_checked: Instant,
 }
 
@@ -77,6 +79,7 @@ impl EfficientTimerApp {
             last_ntp_sent: config.ntp.clone(),
             last_saved: config.clone(),
             native_frame: config.native_frame,
+            start_hidden_pending: config.start_minimized,
             config,
             config_path,
             save_armed_at: None,
@@ -89,7 +92,7 @@ impl EfficientTimerApp {
             about_open: false,
             ui_visible,
             startup_warning,
-            ram_bytes: None,
+            memory: None,
             ram_checked: Instant::now(),
         }
     }
@@ -99,7 +102,8 @@ impl EfficientTimerApp {
     }
 
     fn toggle_window(&mut self, ctx: &egui::Context) {
-        if self.hidden {
+        let minimized = ctx.input(|input| input.viewport().minimized.unwrap_or(false));
+        if self.hidden || minimized {
             self.show_window(ctx);
         } else {
             self.hide_window(ctx);
@@ -113,13 +117,13 @@ impl EfficientTimerApp {
     }
 
     fn show_window(&mut self, ctx: &egui::Context) {
-        if self.hidden {
-            self.hidden = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            self.daemon.send(DaemonCommand::RequestSnapshot);
-            ctx.request_repaint();
-        }
+        self.hidden = false;
+        // Restore from a minimized state before showing/focusing.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.daemon.send(DaemonCommand::RequestSnapshot);
+        ctx.request_repaint();
     }
 
     fn handle_tray(&mut self, action: TrayAction, ctx: &egui::Context) {
@@ -135,12 +139,9 @@ impl EfficientTimerApp {
                 });
                 self.show_window(ctx);
             }
+            // Resolved by the daemon: while hidden the UI snapshot is stale.
             TrayAction::DismissAlert => self.daemon.send(DaemonCommand::AlertDismissAll),
-            TrayAction::SnoozeAlert => {
-                if let Some(alert) = self.snapshot.alerts.first() {
-                    self.daemon.send(DaemonCommand::AlertSnooze(alert.id));
-                }
-            }
+            TrayAction::SnoozeAlert => self.daemon.send(DaemonCommand::AlertSnoozeLatest),
             TrayAction::Quit => {
                 self.quit = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -221,7 +222,7 @@ fn repaint_interval(
     } else {
         match precision {
             Precision::HoursMinutes => Duration::from_secs(1),
-            Precision::HoursMinutesSeconds => Duration::from_millis(200),
+            Precision::HoursMinutesSeconds => Duration::from_millis(100),
             Precision::HoursMinutesSecondsMillis => Duration::from_millis(16),
         }
     }
@@ -232,6 +233,14 @@ impl eframe::App for EfficientTimerApp {
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         self.ui_visible
             .store(!self.hidden && !minimized, Ordering::Relaxed);
+
+        if self.start_hidden_pending {
+            self.start_hidden_pending = false;
+            // Only hide when a tray exists to get the window back.
+            if self.tray.is_some() {
+                self.hide_window(ctx);
+            }
+        }
 
         // Close button hides to the tray; only Quit really closes.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit {
@@ -250,7 +259,7 @@ impl eframe::App for EfficientTimerApp {
         }
 
         if self.ram_checked.elapsed() >= RAM_REFRESH {
-            self.ram_bytes = mem::process_memory_bytes();
+            self.memory = mem::process_memory();
             self.ram_checked = Instant::now();
         }
 
@@ -347,7 +356,7 @@ impl eframe::App for EfficientTimerApp {
         egui::Panel::bottom("status_bar")
             .frame(egui::Frame::new().fill(theme::FACE))
             .show(ui, |ui| {
-                status_bar::show(ui, &self.snapshot, self.ram_bytes, &now_local);
+                status_bar::show(ui, &self.snapshot, self.memory, &now_local);
             });
 
         // ---- Workspace: connected tab strip + raised body ----
@@ -367,6 +376,8 @@ impl eframe::App for EfficientTimerApp {
                 if let Some(tab) = strip.clicked.and_then(|index| Tab::ALL.get(index)) {
                     self.tabs.active = *tab;
                 }
+                // Clearance so the selected tab can never cover a group-box title.
+                ui.add_space(10.0);
                 widgets::raised_body(ui, |ui| match self.tabs.active {
                     Tab::Timers => tabs::timers::show(
                         ui,
@@ -377,9 +388,12 @@ impl eframe::App for EfficientTimerApp {
                         &now_local,
                         precision,
                     ),
-                    Tab::Alarms => {
-                        tabs::alarms::show(ui, &mut self.tabs.alarms, &self.snapshot, &self.daemon)
-                    }
+                    Tab::Alarms => tabs::alarms::show(
+                        ui,
+                        &mut self.tabs.alarms,
+                        &self.snapshot,
+                        &self.daemon,
+                    ),
                     Tab::Stopwatch => tabs::stopwatch::show(
                         ui,
                         &mut self.tabs.stopwatch,
@@ -411,11 +425,11 @@ impl eframe::App for EfficientTimerApp {
                 .resizable(false)
                 .open(&mut self.about_open)
                 .show(&ctx, |ui| {
-                    ui.label(egui::RichText::new("Efficient Timer").font(theme::bold_font(14.0)));
-                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                     ui.label(
-                        "Tactical desktop clock, alarm, timer, stopwatch and world clock suite.",
+                        egui::RichText::new("Efficient Timer").font(theme::bold_font(14.0)),
                     );
+                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.label("Tactical desktop clock, alarm, timer, stopwatch and world clock suite.");
                     ui.label(
                         egui::RichText::new(
                             "Native Rust | eframe + egui (glow) | RFC 4330 SNTP | no telemetry",
@@ -444,13 +458,23 @@ impl eframe::App for EfficientTimerApp {
         }
 
         // eframe never calls ui() while the window is hidden, so this cadence
-        // only runs when there is something to show.
-        ctx.request_repaint_after(repaint_interval(
-            precision,
-            self.snapshot.stopwatch.running(),
-            !self.snapshot.alerts.is_empty(),
-            self.tabs.active,
-        ));
+        // only runs when there is something to show. While minimized, do not
+        // schedule any wakeups at all.
+        let minimized = ctx.input(|input| input.viewport().minimized.unwrap_or(false));
+        if !minimized {
+            ctx.request_repaint_after(repaint_interval(
+                precision,
+                self.snapshot.stopwatch.running(),
+                !self.snapshot.alerts.is_empty(),
+                self.tabs.active,
+            ));
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.config != self.last_saved {
+            self.save_config();
+        }
     }
 }
 
@@ -561,7 +585,7 @@ mod tests {
         );
         assert_eq!(
             repaint_interval(Precision::HoursMinutesSeconds, false, false, Tab::Timers),
-            Duration::from_millis(200)
+            Duration::from_millis(100)
         );
         assert_eq!(
             repaint_interval(

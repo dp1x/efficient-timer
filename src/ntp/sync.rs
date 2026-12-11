@@ -10,6 +10,9 @@ pub const STARTUP_DELAY: Duration = Duration::from_secs(2);
 pub const MIN_INTERVAL: Duration = Duration::from_secs(30);
 /// Longest backoff after repeated failures.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60 * 60);
+/// Longest configured polling interval; bounds `Duration` math and
+/// `Instant + Duration` against corrupt configuration values.
+pub const MAX_INTERVAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Decides when the next NTP query should run.
 #[derive(Debug, Clone)]
@@ -52,17 +55,14 @@ impl NtpSchedule {
     }
 
     fn base_interval(&self) -> Duration {
-        match self.config.mode {
-            NtpMode::Off => Duration::ZERO,
-            NtpMode::SemiAutomatic => {
-                Duration::from_secs(self.config.semi_interval_minutes.max(1).saturating_mul(60))
-                    .max(MIN_INTERVAL)
-            }
-            NtpMode::Automatic => {
-                Duration::from_secs(self.config.auto_interval_minutes.max(1).saturating_mul(60))
-                    .max(MIN_INTERVAL)
-            }
-        }
+        let minutes = match self.config.mode {
+            NtpMode::Off => return Duration::ZERO,
+            NtpMode::SemiAutomatic => self.config.semi_interval_minutes,
+            NtpMode::Automatic => self.config.auto_interval_minutes,
+        };
+        // Config values are untrusted input: clamp so neither the Duration
+        // multiplication nor `Instant + Duration` can overflow.
+        Duration::from_secs(minutes.max(1).saturating_mul(60)).clamp(MIN_INTERVAL, MAX_INTERVAL)
     }
 
     pub fn mode(&self) -> NtpMode {
@@ -93,24 +93,33 @@ impl NtpSchedule {
             self.current_interval = self.base_interval();
         } else {
             self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+            let base = self.base_interval();
+            // Never shrink below the base interval and never exceed the larger
+            // of the backoff cap and the base (a 24 h poll stays 24 h).
             self.current_interval = self
                 .current_interval
                 .saturating_mul(2)
-                .clamp(MIN_INTERVAL, MAX_BACKOFF);
+                .max(base)
+                .min(MAX_BACKOFF.max(base));
         }
-        self.next_due = Some(now + self.current_interval);
+        // `checked_add` keeps a corrupt/huge interval from panicking on
+        // `Instant + Duration`; the interval is already capped at one week.
+        self.next_due = now.checked_add(self.current_interval.min(MAX_INTERVAL));
     }
 
-    /// Sleep/wake or clock jump detected: query immediately in automatic mode.
+    /// Sleep/wake or clock jump detected: query immediately in automatic and
+    /// semi-automatic mode (Off means no network traffic).
     pub fn on_wake(&mut self, now: Instant) {
-        if self.config.mode == NtpMode::Automatic {
+        if self.config.mode != NtpMode::Off {
             self.next_due = Some(now);
         }
     }
 
-    /// Force an immediate query (manual "Sync Now"), regardless of mode.
+    /// Force an immediate query (manual "Sync Now"); refused in Off mode.
     pub fn request_now(&mut self, now: Instant) {
-        self.next_due = Some(now);
+        if self.config.mode != NtpMode::Off {
+            self.next_due = Some(now);
+        }
     }
 
     pub fn current_interval(&self) -> Duration {
@@ -184,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn wake_triggers_immediate_sync_only_in_auto_mode() {
+    fn wake_triggers_immediate_sync_in_auto_and_semi_modes() {
         let now = Instant::now();
         let mut auto = NtpSchedule::new(config(NtpMode::Automatic), now);
         auto.on_wake(now);
@@ -192,7 +201,12 @@ mod tests {
 
         let mut semi = NtpSchedule::new(config(NtpMode::SemiAutomatic), now);
         semi.on_wake(now);
-        assert!(!semi.is_due(now));
+        assert!(semi.is_due(now));
+
+        let mut off = NtpSchedule::new(config(NtpMode::Off), now);
+        off.on_wake(now);
+        assert!(!off.is_due(now));
+        assert!(off.due_in(now).is_none());
     }
 
     #[test]
@@ -207,11 +221,38 @@ mod tests {
     }
 
     #[test]
-    fn request_now_forces_query_in_any_mode() {
+    fn request_now_is_ignored_in_off_mode() {
         let now = Instant::now();
         let mut schedule = NtpSchedule::new(config(NtpMode::Off), now);
         schedule.request_now(now);
-        assert!(schedule.is_due(now));
+        assert!(!schedule.is_due(now));
+        assert!(schedule.due_in(now).is_none());
+    }
+
+    #[test]
+    fn failure_never_shrinks_an_interval_larger_than_max_backoff() {
+        let now = Instant::now();
+        let mut cfg = config(NtpMode::SemiAutomatic);
+        cfg.semi_interval_minutes = 24 * 60;
+        let mut schedule = NtpSchedule::new(cfg, now);
+        schedule.on_result(now, true);
+        let base = schedule.current_interval();
+        assert_eq!(base, Duration::from_secs(24 * 3600));
+        schedule.on_result(now, false);
+        assert!(schedule.current_interval() >= base);
+    }
+
+    #[test]
+    fn huge_configured_interval_is_capped() {
+        let now = Instant::now();
+        let mut cfg = config(NtpMode::Automatic);
+        cfg.auto_interval_minutes = u64::MAX;
+        let mut schedule = NtpSchedule::new(cfg, now);
+        schedule.on_result(now, true);
+        assert_eq!(schedule.current_interval(), MAX_INTERVAL);
+        assert!(schedule.due_in(now).is_some());
+        schedule.on_result(now, false);
+        assert!(schedule.current_interval() <= MAX_INTERVAL);
     }
 
     #[test]

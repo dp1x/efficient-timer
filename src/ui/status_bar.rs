@@ -6,6 +6,7 @@ use egui::{RichText, Ui};
 use crate::clock::NtpState;
 use crate::daemon::snapshot::Snapshot;
 use crate::format;
+use crate::mem::MemoryReport;
 
 use super::{theme, widgets};
 
@@ -45,8 +46,8 @@ fn next_alarm(snapshot: &Snapshot) -> String {
 }
 
 /// Draw the status bar (always pinned to the bottom edge by the caller).
-pub fn show(ui: &mut Ui, snapshot: &Snapshot, ram_bytes: Option<u64>, _now: &DateTime<Local>) {
-    egui::Frame::new()
+pub fn show(ui: &mut Ui, snapshot: &Snapshot, memory: Option<MemoryReport>, _now: &DateTime<Local>) {
+    let frame = egui::Frame::new()
         .fill(theme::FACE)
         .inner_margin(egui::Margin::symmetric(3, 2))
         .show(ui, |ui| {
@@ -73,12 +74,25 @@ pub fn show(ui: &mut Ui, snapshot: &Snapshot, ram_bytes: Option<u64>, _now: &Dat
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     widgets::status_pane(ui, |ui| {
-                        let ram = ram_bytes
-                            .map(format::format_mb)
-                            .unwrap_or_else(|| "n/a".to_string());
-                        ui.label(RichText::new(format!("RAM: {ram}")).font(theme::ui_font(10.0)));
+                        let (text, tooltip) = match memory {
+                            Some(report) => (
+                                format!("RAM: {}", format::format_mb(report.private_bytes)),
+                                Some(format!(
+                                    "Private: {}\nWorking set: {}\n(Working set includes shared GPU/OpenGL DLLs.)",
+                                    format::format_mb(report.private_bytes),
+                                    format::format_mb(report.working_set_bytes)
+                                )),
+                            ),
+                            None => ("RAM: n/a".to_string(), None),
+                        };
+                        let response =
+                            ui.label(RichText::new(text).font(theme::ui_font(10.0)));
+                        if let Some(tooltip) = tooltip {
+                            let _ = response.on_hover_text(tooltip);
+                        }
                     });
                 });
             });
         });
+    widgets::probe::record(widgets::Kind::StatusBar, frame.response.rect);
 }

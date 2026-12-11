@@ -187,6 +187,9 @@ impl JumpInfo {
 
 /// Detects OS sleep/wake and external wall-clock jumps by comparing wall and
 /// monotonic deltas between checks.
+///
+/// Assumes the monotonic clock does not advance across suspend; on platforms
+/// where it does, a sleep is indistinguishable from ordinary elapsed time.
 #[derive(Debug, Clone)]
 pub struct JumpDetector {
     last_instant: Instant,
@@ -349,5 +352,28 @@ mod tests {
                 Duration::from_secs(2)
             )
             .is_none());
+    }
+
+    #[test]
+    fn jump_threshold_is_exclusive() {
+        let base_i = Instant::now();
+        let base_w = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
+        let mut det = JumpDetector::new(base_i, base_w);
+        // A discrepancy exactly equal to the threshold is not a jump.
+        assert!(det
+            .check(
+                base_i + Duration::from_secs(3),
+                base_w + Duration::from_secs(5),
+                Duration::from_secs(2)
+            )
+            .is_none());
+        // One second beyond it is.
+        assert!(det
+            .check(
+                base_i + Duration::from_secs(4),
+                base_w + Duration::from_secs(9),
+                Duration::from_secs(2)
+            )
+            .is_some());
     }
 }

@@ -255,4 +255,73 @@ mod tests {
         assert!(parse_duration("999h").is_some());
         assert!(parse_duration("999h 1m").is_none());
     }
+
+    #[test]
+    fn quick_command_table() {
+        enum Expected {
+            Timer(Duration),
+            Alarm(u8, u8),
+            Zone(&'static str, &'static str),
+            Err(ParseError),
+        }
+
+        let cases: &[(&str, Expected)] = &[
+            ("25m", Expected::Timer(Duration::from_secs(25 * 60))),
+            ("1h 30m 10s", Expected::Timer(Duration::from_secs(5410))),
+            ("1h30m", Expected::Timer(Duration::from_secs(5400))),
+            ("1.5h", Expected::Timer(Duration::from_secs(5400))),
+            ("90", Expected::Timer(Duration::from_secs(90 * 60))),
+            ("500ms", Expected::Timer(Duration::from_millis(500))),
+            ("25 m", Expected::Timer(Duration::from_secs(25 * 60))),
+            ("14:30", Expected::Alarm(14, 30)),
+            ("at 7:05", Expected::Alarm(7, 5)),
+            ("00:00", Expected::Alarm(0, 0)),
+            ("23:59", Expected::Alarm(23, 59)),
+            ("24:00", Expected::Err(ParseError::InvalidTime)),
+            ("1:2:3", Expected::Err(ParseError::InvalidTime)),
+            ("dubai to tokyo", Expected::Zone("Dubai", "Tokyo")),
+            ("NYC to London", Expected::Zone("New York", "London")),
+            ("dubai to atlantis", Expected::Err(ParseError::UnknownCity("atlantis".into()))),
+            ("", Expected::Err(ParseError::Empty)),
+            ("   ", Expected::Err(ParseError::Empty)),
+            ("banana", Expected::Err(ParseError::Unknown("banana".into()))),
+            ("1h banana", Expected::Err(ParseError::Unknown("1h banana".into()))),
+            ("999h 1m", Expected::Err(ParseError::Unknown("999h 1m".into()))),
+            ("1000h", Expected::Err(ParseError::Unknown("1000h".into()))),
+            ("0m", Expected::Err(ParseError::Unknown("0m".into()))),
+            ("-5m", Expected::Err(ParseError::Unknown("-5m".into()))),
+            ("1.5.5h", Expected::Err(ParseError::Unknown("1.5.5h".into()))),
+            ("1e9h", Expected::Err(ParseError::Unknown("1e9h".into()))),
+        ];
+
+        for (input, expected) in cases {
+            let actual = parse_quick(input);
+            match expected {
+                Expected::Timer(duration) => assert_eq!(
+                    actual,
+                    Ok(QuickCommand::Timer {
+                        duration: *duration,
+                    }),
+                    "input {input:?}"
+                ),
+                Expected::Alarm(hour, minute) => assert_eq!(
+                    actual,
+                    Ok(QuickCommand::Alarm {
+                        hour: *hour,
+                        minute: *minute,
+                    }),
+                    "input {input:?}"
+                ),
+                Expected::Zone(from, to) => match actual {
+                    Ok(QuickCommand::ZonePair { from: f, to: t }) => {
+                        assert_eq!((f.name, t.name), (*from, *to), "input {input:?}");
+                    }
+                    other => panic!("{input:?}: expected zone pair, got {other:?}"),
+                },
+                Expected::Err(error) => {
+                    assert_eq!(actual, Err(error.clone()), "input {input:?}");
+                }
+            }
+        }
+    }
 }

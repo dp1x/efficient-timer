@@ -114,8 +114,19 @@ pub fn parse_response(buf: &[u8]) -> Result<ParsedResponse, PacketError> {
 
 /// Convert an NTP 64-bit timestamp (seconds since 1900, fraction) to SystemTime.
 pub fn ntp_timestamp_to_system_time(seconds: u32, fraction: u32) -> SystemTime {
+    let now = system_time_to_unix_nanos(SystemTime::now()) / 1_000_000_000;
+    ntp_timestamp_to_system_time_at(seconds, fraction, now)
+}
+
+/// [`ntp_timestamp_to_system_time`] with the era resolved against an explicit
+/// Unix time, so golden vectors are deterministic.
+pub fn ntp_timestamp_to_system_time_at(
+    seconds: u32,
+    fraction: u32,
+    now_unix_secs: i128,
+) -> SystemTime {
     let nanos = ((fraction as u64) * 1_000_000_000) >> 32;
-    let unix_seconds = ntp_seconds_to_unix(seconds);
+    let unix_seconds = ntp_seconds_to_unix_at(seconds, now_unix_secs);
     let total_nanos = unix_seconds
         .saturating_mul(1_000_000_000)
         .saturating_add(nanos as i128);
@@ -199,18 +210,17 @@ fn read_kiss_code(buf: &[u8]) -> String {
     }
 }
 
-/// Resolve 32-bit NTP seconds into Unix seconds.
+/// Resolve 32-bit NTP seconds into Unix seconds relative to `now_unix_secs`.
 ///
 /// The NTP seconds field repeats every 136 years. This chooses the era-0 or
-/// era-1 interpretation closest to the current time, which keeps contemporary
-/// timestamps correct across the 2036 rollover. A timestamp far from the
-/// current era is inherently ambiguous without external era context.
-fn ntp_seconds_to_unix(seconds: u32) -> i128 {
+/// era-1 interpretation closest to the reference time, which keeps
+/// contemporary timestamps correct across the 2036 rollover. A timestamp far
+/// from the reference era is inherently ambiguous without external era context.
+pub fn ntp_seconds_to_unix_at(seconds: u32, now_unix_secs: i128) -> i128 {
     let era0 = seconds as i128 - NTP_UNIX_EPOCH_OFFSET_SECS as i128;
     let era1 = era0 + (1i128 << 32);
-    let now = system_time_to_unix_nanos(SystemTime::now()) / 1_000_000_000;
 
-    if (era1 - now).unsigned_abs() < (era0 - now).unsigned_abs() {
+    if (era1 - now_unix_secs).unsigned_abs() < (era0 - now_unix_secs).unsigned_abs() {
         era1
     } else {
         era0
@@ -283,6 +293,112 @@ mod tests {
         // 2026-01-01T00:00:00Z is 1_767_225_600 Unix seconds.
         let time = UNIX_EPOCH + Duration::from_secs(1_767_225_600);
         assert_eq!(system_time_to_ntp_timestamp(time), (3_976_214_400, 0));
+    }
+
+    /// 2026-01-01T00:00:00Z as Unix seconds.
+    const NOW_2026: i128 = 1_767_225_600;
+
+    /// Bit-exact server reply for the 2026 epoch: origin 0xED003780.0,
+    /// receive 0xED003781.8, transmit 0xED003782.4.
+    fn golden_response() -> [u8; NTP_PACKET_LEN] {
+        let mut buf = [0u8; NTP_PACKET_LEN];
+        buf[0] = 0x24; // LI 0, VN 4, mode 4 (server)
+        buf[1] = 2; // stratum
+        buf[2] = 0x06; // poll
+        buf[3] = 0xEC; // precision
+        buf[12..16].copy_from_slice(b"LOCL");
+        buf[16..24].copy_from_slice(&[0xED, 0x00, 0x37, 0x00, 0, 0, 0, 0]);
+        buf[24..32].copy_from_slice(&[0xED, 0x00, 0x37, 0x80, 0, 0, 0, 0]);
+        buf[32..40].copy_from_slice(&[0xED, 0x00, 0x37, 0x81, 0x80, 0, 0, 0]);
+        buf[40..48].copy_from_slice(&[0xED, 0x00, 0x37, 0x82, 0x40, 0, 0, 0]);
+        buf
+    }
+
+    #[test]
+    fn request_is_bit_exact_for_2026_epoch() {
+        let request = build_request(UNIX_EPOCH + Duration::from_secs(1_767_225_600));
+        let mut expected = [0u8; NTP_PACKET_LEN];
+        expected[0] = 0x23;
+        expected[40..44].copy_from_slice(&[0xED, 0x00, 0x37, 0x80]);
+        assert_eq!(request, expected);
+    }
+
+    #[test]
+    fn parse_bit_exact_server_response() {
+        let parsed = parse_response(&golden_response()).expect("valid golden response");
+        assert_eq!(parsed.leap_indicator, 0);
+        assert_eq!(parsed.version, 4);
+        assert_eq!(parsed.mode, 4);
+        assert_eq!(parsed.stratum, 2);
+        assert_eq!(
+            parsed.origin,
+            ntp_timestamp_to_system_time_at(0xED00_3780, 0, NOW_2026)
+        );
+        assert_eq!(
+            parsed.receive,
+            ntp_timestamp_to_system_time_at(0xED00_3781, 0x8000_0000, NOW_2026)
+        );
+        assert_eq!(
+            parsed.transmit,
+            ntp_timestamp_to_system_time_at(0xED00_3782, 0x4000_0000, NOW_2026)
+        );
+    }
+
+    #[test]
+    fn era_resolution_uses_reference_time() {
+        assert_eq!(ntp_seconds_to_unix_at(0xED00_3780, NOW_2026), NOW_2026);
+        let next_era = NOW_2026 + (1i128 << 32);
+        assert_eq!(ntp_seconds_to_unix_at(0xED00_3780, next_era), next_era);
+    }
+
+    #[test]
+    fn fraction_half_second_is_not_time_dependent() {
+        let half = ntp_timestamp_to_system_time_at(100, 0x8000_0000, 1_700_000_000);
+        assert_eq!(
+            half.duration_since(UNIX_EPOCH)
+                .expect("post epoch")
+                .subsec_nanos(),
+            500_000_000
+        );
+        let quarter = ntp_timestamp_to_system_time_at(100, 0x4000_0000, 1_700_000_000);
+        assert_eq!(
+            quarter
+                .duration_since(UNIX_EPOCH)
+                .expect("post epoch")
+                .subsec_nanos(),
+            250_000_000
+        );
+    }
+
+    #[test]
+    fn accepts_version_3() {
+        let mut buf = golden_response();
+        buf[0] = (3 << 3) | 4;
+        let parsed = parse_response(&buf).expect("version 3 is valid");
+        assert_eq!(parsed.version, 3);
+    }
+
+    #[test]
+    fn accepts_leap_indicator_1_and_2() {
+        for leap in [1u8, 2] {
+            let mut buf = golden_response();
+            buf[0] = (leap << 6) | (4 << 3) | 4;
+            let parsed = parse_response(&buf).expect("LI 1/2 are valid");
+            assert_eq!(parsed.leap_indicator, leap);
+        }
+    }
+
+    #[test]
+    fn rejects_kiss_code_non_ascii() {
+        let mut buf = golden_response();
+        buf[1] = 0;
+        buf[12..16].copy_from_slice(&[0xFF, 0xFE, 0x00, 0x01]);
+        match parse_response(&buf) {
+            Err(PacketError::KissOfDeath(code)) => {
+                assert!(code.contains('\u{FFFD}'), "lossy code was {code:?}");
+            }
+            other => panic!("expected kiss-o'-death, got {other:?}"),
+        }
     }
 
     #[test]

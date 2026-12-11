@@ -79,6 +79,25 @@ mod native {
 
     use super::TrayAction;
 
+    /// Map a tray icon mouse event to an app action.
+    ///
+    /// Only a left-button press is mapped: Windows replaces the second press of a
+    /// double click with `DoubleClick`, so a double click still toggles exactly
+    /// once, and the separate `DoubleClick` event is deliberately ignored to
+    /// avoid toggling twice. Right/middle clicks open the context menu instead.
+    pub(super) fn tray_event_action(event: &tray_icon::TrayIconEvent) -> Option<TrayAction> {
+        use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+
+        match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Down,
+                ..
+            } => Some(TrayAction::ShowHide),
+            _ => None,
+        }
+    }
+
     pub fn spawn(tx: Sender<TrayAction>, ctx: egui::Context) -> Option<TrayIcon> {
         let menu = Menu::new();
         let open = MenuItem::with_id("open", "Open / Hide", true, None);
@@ -116,6 +135,8 @@ mod native {
             }
         };
 
+        let menu_tx = tx.clone();
+        let menu_ctx = ctx.clone();
         let _ = MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let action = match event.id.0.as_str() {
                 "open" => Some(TrayAction::ShowHide),
@@ -126,10 +147,17 @@ mod native {
                 _ => None,
             };
             if let Some(action) = action {
+                let _ = menu_tx.try_send(action);
+                menu_ctx.request_repaint();
+            }
+        })));
+
+        tray_icon::TrayIconEvent::set_event_handler(Some(move |event: tray_icon::TrayIconEvent| {
+            if let Some(action) = tray_event_action(&event) {
                 let _ = tx.try_send(action);
                 ctx.request_repaint();
             }
-        })));
+        }));
         Some(tray)
     }
 }
@@ -217,5 +245,54 @@ mod linux {
         if let Err(err) = spawn {
             tracing::warn!("could not start the tray thread: {err}");
         }
+    }
+}
+
+#[cfg(all(test, any(target_os = "windows", target_os = "macos")))]
+mod tests {
+    use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+
+    use super::native::tray_event_action;
+    use super::TrayAction;
+
+    fn click(button: MouseButton, button_state: MouseButtonState) -> TrayIconEvent {
+        TrayIconEvent::Click {
+            id: tray_icon::TrayIconId::default(),
+            position: tray_icon::dpi::PhysicalPosition::new(0.0, 0.0),
+            rect: tray_icon::Rect::default(),
+            button,
+            button_state,
+        }
+    }
+
+    #[test]
+    fn left_press_toggles_the_window() {
+        assert_eq!(
+            tray_event_action(&click(MouseButton::Left, MouseButtonState::Down)),
+            Some(TrayAction::ShowHide)
+        );
+    }
+
+    #[test]
+    fn other_buttons_and_releases_are_ignored() {
+        assert_eq!(
+            tray_event_action(&click(MouseButton::Right, MouseButtonState::Down)),
+            None
+        );
+        assert_eq!(
+            tray_event_action(&click(MouseButton::Left, MouseButtonState::Up)),
+            None
+        );
+    }
+
+    #[test]
+    fn double_click_is_ignored_because_its_press_already_toggled() {
+        let event = TrayIconEvent::DoubleClick {
+            id: tray_icon::TrayIconId::default(),
+            position: tray_icon::dpi::PhysicalPosition::new(0.0, 0.0),
+            rect: tray_icon::Rect::default(),
+            button: MouseButton::Left,
+        };
+        assert_eq!(tray_event_action(&event), None);
     }
 }

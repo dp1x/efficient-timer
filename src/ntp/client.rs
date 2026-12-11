@@ -355,6 +355,48 @@ mod tests {
     }
 
     #[test]
+    fn query_surfaces_kiss_of_death() {
+        let addr = mock_server(|request| {
+            let mut response = craft_response(request, SystemTime::now(), true);
+            response[1] = 0;
+            response[12..16].copy_from_slice(b"RATE");
+            Some(response)
+        });
+        let err = query(&spec_for(addr), Duration::from_secs(2)).expect_err("must reject");
+        match err {
+            NtpError::Packet(PacketError::KissOfDeath(code)) => assert_eq!(code, "RATE"),
+            other => panic!("expected kiss-o'-death, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn query_rejects_implausible_offset() {
+        let server_time = SystemTime::now() + Duration::from_secs(2 * 86_400);
+        let addr = mock_server(move |request| Some(craft_response(request, server_time, true)));
+        let err = query(&spec_for(addr), Duration::from_secs(2)).expect_err("must reject");
+        assert!(matches!(err, NtpError::ImplausibleOffset { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn offset_just_under_one_day_is_accepted() {
+        let server_time = SystemTime::now() + Duration::from_secs(23 * 3600);
+        let addr = mock_server(move |request| Some(craft_response(request, server_time, true)));
+        let sample = query(&spec_for(addr), Duration::from_secs(2)).expect("under the limit");
+        assert!(sample.offset_ms() > 0.0, "offset {}", sample.offset_ms());
+    }
+
+    #[test]
+    fn query_accepts_version_3_server() {
+        let addr = mock_server(|request| {
+            let mut response = craft_response(request, SystemTime::now(), true);
+            response[0] = (3 << 3) | 4;
+            Some(response)
+        });
+        let sample = query(&spec_for(addr), Duration::from_secs(2)).expect("v3 is accepted");
+        assert!(sample.offset_ms().abs() < 500.0, "offset {}", sample.offset_ms());
+    }
+
+    #[test]
     fn query_reports_resolution_errors() {
         // A syntactically valid but nonexistent name must fail, not panic.
         let spec = ServerSpec::new("nonexistent.invalid.example.test", 123);

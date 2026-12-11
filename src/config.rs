@@ -2,8 +2,18 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+/// Minimum accepted window axis, in logical points.
+const MIN_WINDOW_AXIS: f32 = 320.0;
+/// Maximum accepted window axis, in logical points.
+const MAX_WINDOW_AXIS: f32 = 16384.0;
+
+/// Distinguishes concurrent saves inside one process; the process id already
+/// distinguishes them across processes.
+static SAVE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// Display precision for clocks and time fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -211,6 +221,9 @@ pub struct Config {
     pub window_size: Option<[f32; 2]>,
     /// Use the native OS window frame instead of the classic custom chrome.
     pub native_frame: bool,
+    /// Start hidden in the tray instead of showing the main window.
+    #[serde(default)]
+    pub start_minimized: bool,
 }
 
 impl Default for Config {
@@ -226,8 +239,20 @@ impl Default for Config {
             ],
             window_size: None,
             native_frame: false,
+            start_minimized: false,
         }
     }
+}
+
+/// Reject unusable window sizes and clamp plausible ones to a sane range.
+fn sanitize_window_size([width, height]: [f32; 2]) -> Option<[f32; 2]> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some([
+        width.clamp(MIN_WINDOW_AXIS, MAX_WINDOW_AXIS),
+        height.clamp(MIN_WINDOW_AXIS, MAX_WINDOW_AXIS),
+    ])
 }
 
 impl Config {
@@ -236,7 +261,10 @@ impl Config {
     pub fn load(path: &Path) -> (Self, Option<String>) {
         match std::fs::read_to_string(path) {
             Ok(text) => match toml::from_str::<Config>(&text) {
-                Ok(config) => (config, None),
+                Ok(mut config) => {
+                    config.window_size = config.window_size.and_then(sanitize_window_size);
+                    (config, None)
+                }
                 Err(err) => (
                     Config::default(),
                     Some(format!("Config parse error ({err}); defaults loaded")),
@@ -267,14 +295,32 @@ impl Config {
         let text = self
             .to_toml()
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-        let tmp = path.with_extension("toml.tmp");
-        {
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
+        // The pid keeps concurrent processes apart and the sequence keeps
+        // concurrent saves inside this process apart, so a reader can never
+        // observe a partially written temp file.
+        let sequence = SAVE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(
+            "{}.{}.{}.tmp",
+            path.file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default(),
+            std::process::id(),
+            sequence
+        ));
+        let result = write_and_rename(&tmp, path, text.as_bytes());
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
-        std::fs::rename(&tmp, path)
+        result
     }
+}
+
+/// Write `bytes` to `tmp`, flush them to disk, then atomically rename onto `path`.
+fn write_and_rename(tmp: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(tmp, path)
 }
 
 #[cfg(test)]
@@ -327,7 +373,137 @@ mod tests {
         let (reloaded, warning) = Config::load(&path);
         assert!(warning.is_none());
         assert_eq!(reloaded, config);
-        assert!(!path.with_extension("toml.tmp").exists());
+        let leftovers = std::fs::read_dir(path.parent().expect("parent"))
+            .expect("read config dir")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftovers, 0, "temp files must not survive a save");
+    }
+
+    #[test]
+    fn config_round_trips_with_every_field_set() {
+        let config = Config {
+            display_precision: Precision::HoursMinutesSecondsMillis,
+            ntp: NtpConfig {
+                mode: NtpMode::SemiAutomatic,
+                semi_interval_minutes: 7,
+                auto_interval_minutes: 11,
+                server: NtpServerChoice::Custom,
+                custom_server: "192.0.2.10:1123".into(),
+            },
+            alarms: vec![AlarmConfig {
+                hour: 6,
+                minute: 45,
+                label: "Wake".into(),
+                days: [true, false, true, false, true, false, true],
+                sound: Some("C:/sounds/bell.wav".into()),
+                snooze_minutes: 9,
+                enabled: false,
+            }],
+            world_clocks: vec!["Asia/Dubai".into(), "America/New_York".into()],
+            window_size: Some([1024.0, 768.0]),
+            native_frame: true,
+            start_minimized: true,
+        };
+        let text = config.to_toml().expect("full config must serialize");
+        let parsed: Config = toml::from_str(&text).expect("full config must parse");
+        assert_eq!(config, parsed);
+    }
+
+    #[test]
+    fn concurrent_atomic_saves_never_expose_a_partial_file() {
+        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.toml");
+        let a = Config {
+            display_precision: Precision::HoursMinutes,
+            world_clocks: vec!["Europe/London".into()],
+            ..Config::default()
+        };
+        let b = Config {
+            display_precision: Precision::HoursMinutesSecondsMillis,
+            start_minimized: true,
+            world_clocks: (0..64).map(|index| format!("Zone/{index}")).collect(),
+            ..Config::default()
+        };
+        a.save_atomic(&path).expect("seed save");
+
+        std::thread::scope(|scope| {
+            let writers: Vec<_> = [a.clone(), b.clone()]
+                .into_iter()
+                .map(|config| {
+                    let path = path.clone();
+                    scope.spawn(move || {
+                        for _ in 0..200 {
+                            config.save_atomic(&path).expect("concurrent save");
+                        }
+                    })
+                })
+                .collect();
+
+            let done = Arc::new(AtomicBool::new(false));
+            let reader_done = Arc::clone(&done);
+            let reader_path = path.clone();
+            let expected_a = a.clone();
+            let expected_b = b.clone();
+            let reader = scope.spawn(move || {
+                let mut reads = 0_u32;
+                while !reader_done.load(AtomicOrdering::Relaxed) {
+                    let (config, warning) = Config::load(&reader_path);
+                    assert!(warning.is_none(), "partial config exposed: {warning:?}");
+                    assert!(config == expected_a || config == expected_b);
+                    reads += 1;
+                }
+                assert!(reads > 0, "reader must observe at least one complete file");
+            });
+
+            for writer in writers {
+                writer.join().expect("writer thread");
+            }
+            done.store(true, AtomicOrdering::Relaxed);
+            reader.join().expect("reader thread");
+        });
+    }
+
+    #[test]
+    fn save_atomic_reports_error_when_parent_is_a_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"not a directory").expect("write blocker");
+        assert!(Config::default().save_atomic(&blocker.join("config.toml")).is_err());
+    }
+
+    #[test]
+    fn unknown_toml_fields_are_ignored() {
+        let parsed: Config =
+            toml::from_str("future_option = true\ndisplay_precision = \"hours-minutes\"\n")
+                .expect("unknown fields must not break parsing");
+        assert_eq!(parsed.display_precision, Precision::HoursMinutes);
+        assert_eq!(parsed.ntp, NtpConfig::default());
+    }
+
+    #[test]
+    fn window_size_is_sanitized() {
+        fn load_window_size(raw: &str) -> Option<[f32; 2]> {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let path = dir.path().join("config.toml");
+            std::fs::write(&path, format!("window_size = {raw}\n")).expect("write config");
+            Config::load(&path).0.window_size
+        }
+
+        assert_eq!(load_window_size("[800.0, 600.0]"), Some([800.0, 600.0]));
+        assert_eq!(load_window_size("[100.0, 200.0]"), Some([320.0, 320.0]));
+        assert_eq!(
+            load_window_size("[100000.0, 100000.0]"),
+            Some([16384.0, 16384.0])
+        );
+        assert_eq!(load_window_size("[nan, 600.0]"), None);
+        assert_eq!(load_window_size("[inf, 600.0]"), None);
+        assert_eq!(load_window_size("[-5.0, 600.0]"), None);
+        assert_eq!(load_window_size("[0.0, 600.0]"), None);
     }
 
     #[test]

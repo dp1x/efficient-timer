@@ -74,53 +74,48 @@ pub fn spawn_audio_worker() -> AudioHandle {
     AudioHandle { tx }
 }
 
-/// Keeps the output device alive for as long as the player exists.
-struct Output {
-    player: Player,
-    _device: MixerDeviceSink,
-}
+/// How often a looping alert checks whether the chime finished.
+const LOOP_POLL: Duration = Duration::from_millis(100);
 
 struct Worker {
-    output: Option<Output>,
+    /// Kept alive for the whole process so the device is opened at most once.
+    device: Option<MixerDeviceSink>,
+    /// The player for the current alert; a new one is created per alert so a
+    /// wedged stream can never poison the next alert.
+    player: Option<Player>,
     looping: bool,
     sound: Option<PathBuf>,
 }
 
 impl Worker {
-    fn ensure_output(&mut self) -> Option<&Player> {
-        if self.output.is_none() {
+    fn ensure_device(&mut self) -> Option<&MixerDeviceSink> {
+        if self.device.is_none() {
             match DeviceSinkBuilder::open_default_sink() {
-                Ok(device) => {
-                    let player = Player::connect_new(device.mixer());
-                    self.output = Some(Output {
-                        player,
-                        _device: device,
-                    });
-                }
+                Ok(device) => self.device = Some(device),
                 Err(err) => {
                     warn!("no audio output device ({err}); alerts degrade to visual only");
                     return None;
                 }
             }
         }
-        self.output.as_ref().map(|output| &output.player)
+        self.device.as_ref()
     }
 
     fn play(&mut self) {
-        let sound = self.sound.clone();
-        let Some(player) = self.ensure_output() else {
+        // Dropping the previous player stops its sounds and frees the stream.
+        self.player = None;
+        let Some(device) = self.ensure_device() else {
             return;
         };
-        player.stop();
-        if !append_sound(player, &sound) {
+        let player = Player::connect_new(device.mixer());
+        if !append_sound(&player, &self.sound) {
             warn!("could not play alert sound");
         }
+        self.player = Some(player);
     }
 
     fn stop(&mut self) {
-        if let Some(output) = &self.output {
-            output.player.stop();
-        }
+        self.player = None;
         self.looping = false;
     }
 
@@ -128,24 +123,25 @@ impl Worker {
         if !self.looping {
             return;
         }
-        let Some(output) = &self.output else {
+        let Some(player) = &self.player else {
             return;
         };
-        if output.player.empty() {
-            append_sound(&output.player, &self.sound);
+        if player.empty() {
+            append_sound(player, &self.sound);
         }
     }
 }
 
 fn run_worker(rx: Receiver<AudioCommand>) {
     let mut worker = Worker {
-        output: None,
+        device: None,
+        player: None,
         looping: false,
         sound: None,
     };
     loop {
         let wake = if worker.looping {
-            match rx.recv_timeout(Duration::from_millis(250)) {
+            match rx.recv_timeout(LOOP_POLL) {
                 Ok(command) => Some(command),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,

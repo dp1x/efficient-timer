@@ -124,7 +124,12 @@ pub fn install_fonts(ctx: &egui::Context) {
 /// Install fonts, classic visuals, dense spacing and zero animations.
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
+    apply_style(ctx);
+}
 
+/// Install the classic style without touching fonts (headless tests use this
+/// together with [`test_fonts`] so results are platform independent).
+pub fn apply_style(ctx: &egui::Context) {
     let mut style = (*ctx.global_style()).clone();
     style.animation_time = 0.0;
     style.spacing.item_spacing = Vec2::new(4.0, 3.0);
@@ -135,6 +140,9 @@ pub fn apply(ctx: &egui::Context) {
     style.spacing.scroll.bar_width = 14.0;
     style.spacing.scroll.bar_inner_margin = 0.0;
     style.spacing.scroll.floating_width = 14.0;
+    // Without this the scrollbar handle is painted with the (black) fg_stroke,
+    // producing a solid black bar down the right side of every table.
+    style.spacing.scroll.foreground_color = false;
     style.text_styles = [
         (TextStyle::Heading, bold_font(12.0)),
         (TextStyle::Body, ui_font(12.0)),
@@ -352,9 +360,33 @@ pub fn paint_clock_glyph(painter: &Painter, center: Pos2, color: Color32) {
     painter.circle_filled(center, 1.0, color);
 }
 
+/// Embedded-font-only definitions for deterministic headless tests.
+#[cfg(test)]
+pub(crate) fn test_fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    let proportional = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    fonts
+        .families
+        .insert(FontFamily::Name(BOLD_FAMILY.into()), proportional);
+    fonts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_fonts_define_the_bold_family() {
+        let fonts = test_fonts();
+        assert!(fonts
+            .families
+            .contains_key(&FontFamily::Name(BOLD_FAMILY.into())));
+        assert!(fonts.families.contains_key(&FontFamily::Proportional));
+    }
 
     #[test]
     fn lerp_color_endpoints_and_midpoint() {

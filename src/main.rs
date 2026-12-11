@@ -11,6 +11,7 @@ use eframe::egui;
 use efficient_timer::app::EfficientTimerApp;
 use efficient_timer::config::Config;
 use efficient_timer::logging;
+use efficient_timer::single_instance::{self, InstanceOutcome};
 
 fn main() -> eframe::Result {
     let dirs = directories::ProjectDirs::from("com", "EfficientTimer", "Efficient Timer");
@@ -23,6 +24,11 @@ fn main() -> eframe::Result {
     };
     let config_path = config_dir.join("config.toml");
     let _logging = logging::init(&log_dir);
+    // A second launch focuses the running window (Windows) and exits quietly.
+    let _instance_lock = match single_instance::acquire(&config_dir) {
+        InstanceOutcome::Primary(lock) => lock,
+        InstanceOutcome::AlreadyRunning => return Ok(()),
+    };
     let (config, startup_warning) = Config::load(&config_path);
 
     let viewport = egui::ViewportBuilder::default()

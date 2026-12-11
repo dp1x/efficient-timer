@@ -2,10 +2,10 @@
 
 use chrono::{Offset, Utc};
 use chrono_tz::Tz;
-use egui::{RichText, TextEdit, Ui};
+use egui::{RichText, Ui};
 
 use crate::cities::CityEntry;
-use crate::daemon::{AlarmSpec, DaemonCommand, DaemonHandle};
+use crate::daemon::{AlarmSpec, CommandSink, DaemonCommand};
 use crate::format;
 use crate::parser::{parse_quick, QuickCommand};
 
@@ -28,21 +28,22 @@ pub struct QuickBarState {
 }
 
 /// Draw the quick command row plus feedback line.
-pub fn show(ui: &mut Ui, state: &mut QuickBarState, daemon: &DaemonHandle, active_tab: &mut Tab) {
+pub fn show(ui: &mut Ui, state: &mut QuickBarState, sink: &dyn CommandSink, active_tab: &mut Tab) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Quick:").font(theme::ui_font(12.0)));
         let input_width = (ui.available_width() - 48.0).max(60.0);
-        let response = ui.add(
-            TextEdit::singleline(&mut state.input)
-                .hint_text("25m | 14:30 | dubai to tokyo")
-                .desired_width(input_width)
-                .font(egui::TextStyle::Monospace),
+        let response = widgets::input(
+            ui,
+            &mut state.input,
+            "25m | 14:30 | dubai to tokyo",
+            true,
+            input_width,
         );
         let run = widgets::button(ui, "Run");
         let submitted =
             response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
         if run.clicked() || submitted {
-            execute(state, daemon, active_tab);
+            execute(state, sink, active_tab);
             response.request_focus();
         }
     });
@@ -65,10 +66,10 @@ pub fn show(ui: &mut Ui, state: &mut QuickBarState, daemon: &DaemonHandle, activ
     }
 }
 
-fn execute(state: &mut QuickBarState, daemon: &DaemonHandle, active_tab: &mut Tab) {
+fn execute(state: &mut QuickBarState, sink: &dyn CommandSink, active_tab: &mut Tab) {
     match parse_quick(&state.input) {
         Ok(QuickCommand::Timer { duration }) => {
-            daemon.send(DaemonCommand::TimerAdd {
+            sink.send(DaemonCommand::TimerAdd {
                 name: format!("Quick {}", format::format_duration(duration, false)),
                 total: duration,
                 looping: false,
@@ -83,7 +84,7 @@ fn execute(state: &mut QuickBarState, daemon: &DaemonHandle, active_tab: &mut Ta
             *active_tab = Tab::Timers;
         }
         Ok(QuickCommand::Alarm { hour, minute }) => {
-            daemon.send(DaemonCommand::AlarmAdd(AlarmSpec {
+            sink.send(DaemonCommand::AlarmAdd(AlarmSpec {
                 hour,
                 minute,
                 label: "Quick alarm".to_string(),

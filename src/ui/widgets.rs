@@ -2,22 +2,152 @@
 //!
 //! Every control is drawn with egui painter primitives so the 1px two-layer
 //! bevels invert on press exactly like the originals. Corners are always square.
+//!
+//! Widgets also report their rectangles to [`probe`], which powers the headless
+//! geometry test suite. In production builds the probe calls are empty no-ops.
 
 use std::sync::Arc;
 
 use egui::{
-    Color32, CornerRadius, FontId, Galley, Layout, Painter, Pos2, Rangef, Rect, Response, RichText,
-    Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    Color32, CornerRadius, FontId, Galley, Layout, Painter, Pos2, Rangef, Rect, Response, Sense,
+    Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
 };
 
 use super::theme;
 
-/// Horizontal space reserved for the always-visible table scrollbar.
-pub const SCROLLBAR_RESERVE: f32 = 14.0;
 /// Standard ListView row height.
 pub const ROW_HEIGHT: f32 = 18.0;
 /// Standard ListView header height.
 pub const HEADER_HEIGHT: f32 = 18.0;
+
+/// Widget categories recorded by the layout probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Tab,
+    TabStrip,
+    GroupBox,
+    GroupBoxTitle,
+    RaisedBody,
+    Titlebar,
+    Button,
+    ToggleButton,
+    Checkbox,
+    Radio,
+    IconButton,
+    Input,
+    Cell,
+    TableWell,
+    TableRow,
+    HeaderRow,
+    HeaderCell,
+    HeaderFiller,
+    ProgressBar,
+    Led,
+    StatusPane,
+    StatusBar,
+    AlertBanner,
+}
+
+/// Headless layout probe.
+///
+/// In test builds it records every widget rectangle in a thread-local map
+/// (one entry per widget per pass, multi-pass safe). In production builds every
+/// function is an empty inline no-op, so call sites stay unconditional.
+pub mod probe {
+    use egui::Rect;
+
+    use super::Kind;
+
+    /// One recorded widget rectangle.
+    #[cfg(test)]
+    #[derive(Debug, Clone, Copy)]
+    pub struct Entry {
+        pub kind: Kind,
+        pub slot: u32,
+        pub rect: Rect,
+        /// Width of the text the widget must display (inputs, cells, headers).
+        pub content_width: Option<f32>,
+    }
+
+    #[cfg(test)]
+    type Key = (Kind, u32);
+    #[cfg(test)]
+    type Map = std::collections::BTreeMap<Key, Entry>;
+
+    #[cfg(test)]
+    thread_local! {
+        static ENTRIES: std::cell::RefCell<Map> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+        static NEXT_SLOT: std::cell::RefCell<std::collections::BTreeMap<Kind, u32>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    }
+
+    /// Must be called at the top of every headless pass.
+    #[cfg(test)]
+    pub fn reset() {
+        ENTRIES.with(|entries| entries.borrow_mut().clear());
+        NEXT_SLOT.with(|next| next.borrow_mut().clear());
+    }
+
+    #[cfg(test)]
+    fn next_slot(kind: Kind) -> u32 {
+        NEXT_SLOT.with(|next| {
+            let mut next = next.borrow_mut();
+            let slot = next.entry(kind).or_insert(0);
+            let current = *slot;
+            *slot += 1;
+            current
+        })
+    }
+
+    #[cfg(test)]
+    fn insert(entry: Entry) {
+        let _previous = ENTRIES.with(|entries| entries.borrow_mut().insert((entry.kind, entry.slot), entry));
+    }
+
+    /// Record a widget rectangle.
+    pub fn record(kind: Kind, rect: Rect) {
+        #[cfg(test)]
+        insert(Entry {
+            kind,
+            slot: next_slot(kind),
+            rect,
+            content_width: None,
+        });
+        #[cfg(not(test))]
+        {
+            let _ = (kind, rect);
+        }
+    }
+
+    /// Record a widget rectangle together with the width of its text content.
+    pub fn record_with_content(kind: Kind, rect: Rect, content_width: f32) {
+        #[cfg(test)]
+        insert(Entry {
+            kind,
+            slot: next_slot(kind),
+            rect,
+            content_width: Some(content_width),
+        });
+        #[cfg(not(test))]
+        {
+            let _ = (kind, rect, content_width);
+        }
+    }
+
+    /// All entries recorded in the current pass.
+    #[cfg(test)]
+    pub fn entries() -> Vec<Entry> {
+        ENTRIES.with(|entries| entries.borrow().values().copied().collect())
+    }
+
+    /// Entries of one kind.
+    #[cfg(test)]
+    pub fn entries_of(kind: Kind) -> Vec<Entry> {
+        entries()
+            .into_iter()
+            .filter(|entry| entry.kind == kind)
+            .collect()
+    }
+}
 
 /// Vector glyphs drawn on a 16px grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +203,41 @@ fn text_galley(ui: &Ui, text: &str, font: FontId, color: Color32) -> Arc<Galley>
     ui.painter().layout_no_wrap(text.to_string(), font, color)
 }
 
+/// Text input whose width always fits its displayed text.
+///
+/// The width is recomputed every frame from the actual galley, so a formatted
+/// value like `00:15:00` can never be truncated again.
+pub fn input(
+    ui: &mut Ui,
+    text: &mut String,
+    hint: &str,
+    mono: bool,
+    min_width: f32,
+) -> Response {
+    let font = if mono {
+        theme::mono_font(12.0)
+    } else {
+        theme::ui_font(12.0)
+    };
+    let displayed = if text.is_empty() { hint } else { text.as_str() };
+    let galley_width = ui
+        .painter()
+        .layout_no_wrap(displayed.to_string(), font, theme::BLACK)
+        .size()
+        .x;
+    // Frame margins (16) + caret + safety margin.
+    let width = min_width.max(galley_width + 26.0);
+    let mut edit = TextEdit::singleline(text)
+        .hint_text(hint)
+        .desired_width(width);
+    if mono {
+        edit = edit.font(egui::TextStyle::Monospace);
+    }
+    let response = ui.add(edit);
+    probe::record_with_content(Kind::Input, response.rect, galley_width);
+    response
+}
+
 /// Classic push button; the bevel inverts while held and the label shifts by
 /// `(+1px, +1px)`.
 pub fn button(ui: &mut Ui, label: &str) -> Response {
@@ -90,6 +255,7 @@ pub fn button_enabled(ui: &mut Ui, label: &str, enabled: bool) -> Response {
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
+    probe::record(Kind::Button, rect);
     if ui.is_rect_visible(rect) {
         let pressed = enabled && response.is_pointer_button_down_on();
         let painter = ui.painter();
@@ -117,6 +283,7 @@ pub fn radio(ui: &mut Ui, selected: bool, label: &str) -> Response {
     let galley = text_galley(ui, label, theme::ui_font(12.0), theme::BLACK);
     let size = Vec2::new(17.0 + galley.size().x, 16.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    probe::record(Kind::Radio, rect);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let center = Pos2::new(rect.left() + 6.5, rect.center().y);
@@ -137,15 +304,14 @@ pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
     let galley = text_galley(ui, label, theme::ui_font(12.0), theme::BLACK);
     let size = Vec2::new(17.0 + galley.size().x, 16.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    probe::record(Kind::Checkbox, rect);
     if response.clicked() {
         *value = !*value;
     }
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        let box_rect = Rect::from_min_size(
-            Pos2::new(rect.left(), rect.center().y - 6.0),
-            Vec2::splat(12.0),
-        );
+        let box_rect =
+            Rect::from_min_size(Pos2::new(rect.left(), rect.center().y - 6.0), Vec2::splat(12.0));
         theme::paint_sunken_well(painter, box_rect, theme::FIELD_BG);
         if *value {
             let stroke = Stroke::new(1.5, theme::NAVY);
@@ -164,6 +330,7 @@ pub fn toggle_button(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let galley = text_galley(ui, label, theme::ui_font(12.0), theme::BLACK);
     let size = (galley.size() + Vec2::new(12.0, 5.0)).max(Vec2::new(20.0, 19.0));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    probe::record(Kind::ToggleButton, rect);
     if ui.is_rect_visible(rect) {
         let pressed = selected || response.is_pointer_button_down_on();
         let painter = ui.painter();
@@ -173,11 +340,7 @@ pub fn toggle_button(ui: &mut Ui, label: &str, selected: bool) -> Response {
         } else {
             Vec2::ZERO
         };
-        painter.galley(
-            rect.center() - galley.size() / 2.0 + offset,
-            galley,
-            theme::BLACK,
-        );
+        painter.galley(rect.center() - galley.size() / 2.0 + offset, galley, theme::BLACK);
     }
     response
 }
@@ -192,6 +355,7 @@ pub fn icon_button(ui: &mut Ui, icon: IconKind, enabled: bool, tooltip: &str) ->
             Sense::hover()
         },
     );
+    probe::record(Kind::IconButton, rect);
     let response = response.on_hover_text(tooltip);
     if ui.is_rect_visible(rect) {
         let pressed = enabled && response.is_pointer_button_down_on();
@@ -360,6 +524,7 @@ pub fn tab_strip(ui: &mut Ui, labels: &[&str], selected: usize) -> TabStripResul
     const LOWER: f32 = 2.0;
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, TAB_HEIGHT), Sense::hover());
+    probe::record(Kind::TabStrip, rect);
     let painter = ui.painter();
 
     let mut entries: Vec<(usize, Rect, Arc<Galley>)> = Vec::new();
@@ -384,16 +549,13 @@ pub fn tab_strip(ui: &mut Ui, labels: &[&str], selected: usize) -> TabStripResul
 
     let mut clicked = None;
     for (index, tab_rect, galley) in &entries {
-        if *index == selected {
-            continue;
-        }
-        let response = ui.interact(
-            *tab_rect,
-            ui.scope_id().with(("tab", index)),
-            Sense::click(),
-        );
+        probe::record(Kind::Tab, *tab_rect);
+        let response = ui.interact(*tab_rect, ui.scope_id().with(("tab", index)), Sense::click());
         if response.clicked() {
             clicked = Some(*index);
+        }
+        if *index == selected {
+            continue;
         }
         theme::paint_raised_bevel(painter, *tab_rect, false);
         let text_pos = Pos2::new(
@@ -409,14 +571,6 @@ pub fn tab_strip(ui: &mut Ui, labels: &[&str], selected: usize) -> TabStripResul
     for (index, tab_rect, galley) in &entries {
         if *index != selected {
             continue;
-        }
-        let response = ui.interact(
-            *tab_rect,
-            ui.scope_id().with(("tab", index)),
-            Sense::click(),
-        );
-        if response.clicked() {
-            clicked = Some(*index);
         }
         selected_rect = *tab_rect;
         selected_galley = galley.clone();
@@ -434,6 +588,7 @@ pub fn raised_body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let size = ui.available_size();
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     theme::paint_raised_bevel(ui.painter(), rect, false);
+    probe::record(Kind::RaisedBody, rect);
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(rect.shrink(3.0))
@@ -457,24 +612,21 @@ pub fn group_box<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) ->
         ui.set_min_width(ui.available_width());
         add(ui)
     });
-    paint_group_box(ui.painter(), inner.response.rect, title);
+    let rect = inner.response.rect;
+    probe::record(Kind::GroupBox, rect);
+    let title_rect = paint_group_box(ui.painter(), rect, title);
+    probe::record(Kind::GroupBoxTitle, title_rect);
     inner.inner
 }
 
-fn paint_group_box(painter: &Painter, rect: Rect, title: &str) {
+fn paint_group_box(painter: &Painter, rect: Rect, title: &str) -> Rect {
     theme::paint_etched_groove(painter, rect);
     let galley = painter.layout_no_wrap(title.to_string(), theme::bold_font(12.0), theme::BLACK);
     let text_pos = Pos2::new(rect.left() + 8.0, rect.top() - galley.size().y / 2.0);
     let mask = Rect::from_min_size(text_pos, galley.size()).expand2(Vec2::new(2.0, 0.0));
     painter.rect_filled(mask, CornerRadius::ZERO, theme::FACE);
     painter.galley(text_pos, galley, theme::BLACK);
-}
-
-/// Run `add` in a child UI that fills the remaining space.
-pub fn fill_remaining<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let size = ui.available_size();
-    ui.allocate_ui_with_layout(size, Layout::top_down(egui::Align::Min), add)
-        .inner
+    mask
 }
 
 /// Full-size sunken white ListView well.
@@ -482,6 +634,7 @@ pub fn table_well<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let size = ui.available_size();
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     theme::paint_sunken_well(ui.painter(), rect, theme::FIELD_BG);
+    probe::record(Kind::TableWell, rect);
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(rect.shrink(2.0))
@@ -494,27 +647,29 @@ pub fn table_well<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 pub fn list_header(ui: &mut Ui, columns: &[(&str, f32)]) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, HEADER_HEIGHT), Sense::hover());
+    probe::record(Kind::HeaderRow, rect);
     let painter = ui.painter();
     let mut x = rect.left();
     for (title, cell_width) in columns {
-        let cell = Rect::from_min_size(
+        let cell_rect = Rect::from_min_size(
             Pos2::new(x, rect.top()),
             Vec2::new(*cell_width, rect.height()),
         );
-        theme::paint_raised_bevel(painter, cell, false);
-        let galley = painter.layout_no_wrap(title.to_string(), theme::ui_font(11.0), theme::BLACK);
-        let text_pos = Pos2::new(cell.left() + 4.0, cell.center().y - galley.size().y / 2.0);
+        theme::paint_raised_bevel(painter, cell_rect, false);
+        let galley =
+            painter.layout_no_wrap(title.to_string(), theme::ui_font(11.0), theme::BLACK);
+        let content_width = galley.size().x;
+        let text_pos = Pos2::new(cell_rect.left() + 4.0, cell_rect.center().y - galley.size().y / 2.0);
         painter
-            .with_clip_rect(cell.shrink(3.0))
+            .with_clip_rect(cell_rect.shrink(3.0))
             .galley(text_pos, galley, theme::BLACK);
+        probe::record_with_content(Kind::HeaderCell, cell_rect, content_width);
         x += cell_width;
     }
     if x < rect.right() {
-        theme::paint_raised_bevel(
-            painter,
-            Rect::from_min_max(Pos2::new(x, rect.top()), rect.right_bottom()),
-            false,
-        );
+        let filler = Rect::from_min_max(Pos2::new(x, rect.top()), rect.right_bottom());
+        theme::paint_raised_bevel(painter, filler, false);
+        probe::record(Kind::HeaderFiller, filler);
     }
 }
 
@@ -526,11 +681,15 @@ pub fn table_row<R>(ui: &mut Ui, striped: bool, add: impl FnOnce(&mut Ui) -> R) 
         ui.painter()
             .rect_filled(rect, CornerRadius::ZERO, theme::ROW_ALT);
     }
+    probe::record(Kind::TableRow, rect);
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(rect)
             .layout(Layout::left_to_right(egui::Align::Center)),
     );
+    // Columns are sized to the exact available width, so the row must not add
+    // inter-widget spacing on top of them.
+    child.spacing_mut().item_spacing.x = 0.0;
     add(&mut child)
 }
 
@@ -554,19 +713,22 @@ pub fn cell_colored(
         theme::ui_font(11.0)
     };
     let galley = ui.painter().layout_no_wrap(text.to_string(), font, color);
+    let content_width = galley.size().x;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::hover());
     let x = if align_right {
-        rect.right() - galley.size().x - 2.0
+        rect.right() - content_width - 2.0
     } else {
-        rect.left()
+        rect.left() + 4.0
     };
     let pos = Pos2::new(x, rect.center().y - galley.size().y / 2.0);
     ui.painter().with_clip_rect(rect).galley(pos, galley, color);
+    probe::record_with_content(Kind::Cell, rect, content_width);
 }
 
 /// 9x9 square LED with a dark border.
 pub fn led(ui: &mut Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
+    probe::record(Kind::Led, rect);
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::ZERO, theme::DARK_SHADOW);
     painter.rect_filled(rect.shrink(1.0), CornerRadius::ZERO, color);
@@ -574,14 +736,11 @@ pub fn led(ui: &mut Ui, color: Color32) {
 
 /// 1px etched horizontal divider (`#808080` over `#FFFFFF`).
 pub fn etched_divider(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), Sense::hover());
     let painter = ui.painter();
     painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, theme::SHADOW));
-    painter.hline(
-        rect.x_range(),
-        rect.top() + 1.0,
-        Stroke::new(1.0, theme::HIGHLIGHT),
-    );
+    painter.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(1.0, theme::HIGHLIGHT));
 }
 
 /// Content-sized sunken status pane.
@@ -591,12 +750,14 @@ pub fn status_pane<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner_margin(egui::Margin::symmetric(4, 1))
         .show(ui, add);
     theme::paint_sunken_border(ui.painter(), inner.response.rect);
+    probe::record(Kind::StatusPane, inner.response.rect);
     inner.inner
 }
 
 /// Classic segmented progress bar in a sunken well.
 pub fn progress_bar(ui: &mut Ui, fraction: f32, width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 10.0), Sense::hover());
+    probe::record(Kind::ProgressBar, rect);
     let painter = ui.painter();
     theme::paint_sunken_well(painter, rect, theme::FIELD_BG);
     let inner = rect.shrink(3.0);
@@ -614,25 +775,6 @@ pub fn progress_bar(ui: &mut Ui, fraction: f32, width: f32) {
     }
 }
 
-/// Sunken pill with colored monospace text (NTP badges).
-pub fn pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), theme::mono_font(11.0), color);
-    let size = galley.size() + Vec2::new(12.0, 4.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter();
-    theme::paint_sunken_well(painter, rect, theme::FIELD_BG);
-    let pos = rect.center() - galley.size() / 2.0;
-    painter.galley(pos, galley, color);
-    response
-}
-
-/// Small beveled caption on the face background.
-pub fn caption(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(11.0).color(theme::TEXT_MUTED));
-}
-
 /// What the user did to the custom titlebar.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TitlebarResponse {
@@ -647,7 +789,9 @@ pub struct TitlebarResponse {
 /// Classic gradient titlebar with clock glyph, bold title and 3D buttons.
 pub fn titlebar(ui: &mut Ui, title: &str, focused: bool) -> TitlebarResponse {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click_and_drag());
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click_and_drag());
+    probe::record(Kind::Titlebar, rect);
     let painter = ui.painter();
     theme::paint_titlebar_gradient(painter, rect, focused);
     theme::paint_clock_glyph(
@@ -655,8 +799,11 @@ pub fn titlebar(ui: &mut Ui, title: &str, focused: bool) -> TitlebarResponse {
         Pos2::new(rect.left() + 10.0, rect.center().y),
         theme::HIGHLIGHT,
     );
-    let galley =
-        painter.layout_no_wrap(title.to_string(), theme::bold_font(11.0), theme::HIGHLIGHT);
+    let galley = painter.layout_no_wrap(
+        title.to_string(),
+        theme::bold_font(11.0),
+        theme::HIGHLIGHT,
+    );
     painter.galley(
         Pos2::new(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0),
         galley,
@@ -673,7 +820,7 @@ pub fn titlebar(ui: &mut Ui, title: &str, focused: bool) -> TitlebarResponse {
         ..TitlebarResponse::default()
     };
     let buttons_rect = Rect::from_min_max(
-        Pos2::new(rect.right() - 56.0, rect.top() + 3.0),
+        Pos2::new(rect.right() - 60.0, rect.top() + 3.0),
         Pos2::new(rect.right() - 2.0, rect.bottom() - 3.0),
     );
     let mut buttons = ui.new_child(
@@ -681,6 +828,7 @@ pub fn titlebar(ui: &mut Ui, title: &str, focused: bool) -> TitlebarResponse {
             .max_rect(buttons_rect)
             .layout(Layout::right_to_left(egui::Align::Center)),
     );
+    buttons.spacing_mut().item_spacing.x = 3.0;
     if titlebar_button(&mut buttons, TitlebarButton::Close).clicked() {
         result.close = true;
     }
@@ -702,6 +850,7 @@ enum TitlebarButton {
 
 fn titlebar_button(ui: &mut Ui, kind: TitlebarButton) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(16.0, 14.0), Sense::click());
+    probe::record(Kind::Button, rect);
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -717,18 +866,13 @@ fn titlebar_button(ui: &mut Ui, kind: TitlebarButton) -> Response {
     let stroke = Stroke::new(1.0, theme::BLACK);
     match kind {
         TitlebarButton::Minimize => {
-            painter.hline(
-                Rangef::new(center.x - 4.0, center.x + 4.0),
-                center.y + 3.0,
-                stroke,
-            );
+            painter.hline(Rangef::new(center.x - 4.0, center.x + 4.0), center.y + 3.0, stroke);
         }
         TitlebarButton::Maximize(maximized) => {
             if maximized {
                 let back =
                     Rect::from_center_size(center + Vec2::new(1.5, -1.5), Vec2::new(7.0, 6.0));
-                let front =
-                    Rect::from_center_size(center + Vec2::new(-1.0, 0.5), Vec2::new(7.0, 6.0));
+                let front = Rect::from_center_size(center + Vec2::new(-1.0, 0.5), Vec2::new(7.0, 6.0));
                 painter.rect_stroke(back, CornerRadius::ZERO, stroke, StrokeKind::Inside);
                 painter.rect_stroke(front, CornerRadius::ZERO, stroke, StrokeKind::Inside);
             } else {

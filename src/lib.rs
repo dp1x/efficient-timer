@@ -21,6 +21,7 @@ pub mod logging;
 pub mod mem;
 pub mod ntp;
 pub mod parser;
+pub mod single_instance;
 pub mod timing;
 pub mod tray;
 pub mod ui;

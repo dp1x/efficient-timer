@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
-use crate::clock::{shift_system_time, ClockSource, JumpDetector};
+use crate::clock::{shift_system_time, ClockSource, JumpDetector, JumpDirection};
 use crate::config::{Config, NtpConfig, NtpMode};
 use crate::ntp::client::{NtpSample, ServerSpec};
 use crate::ntp::sync::NtpSchedule;
@@ -109,6 +109,7 @@ pub enum DaemonCommand {
     AlertDismiss(u64),
     AlertDismissAll,
     AlertSnooze(u64),
+    AlertSnoozeLatest,
     NtpSyncNow,
     NtpApplySettings(NtpConfig),
     NtpResult {
@@ -116,6 +117,7 @@ pub enum DaemonCommand {
         result: Result<NtpSample, String>,
     },
     PreviewSound(Option<PathBuf>),
+    TestNotification,
     RequestSnapshot,
     Shutdown,
 }
@@ -227,6 +229,36 @@ impl Engine {
         self.alerts.len() != before && self.alerts.is_empty()
     }
 
+    /// Snooze one alert: postpone its source and drop it from the queue.
+    fn snooze_alert(
+        &mut self,
+        alert: ActiveAlert,
+        now: Instant,
+        wall: SystemTime,
+        effects: &mut Vec<Effect>,
+    ) {
+        let now_local = self.local_now(wall);
+        match alert.kind {
+            AlertKind::Alarm => {
+                if let Some(alarm) = self.alarm_mut(alert.source_id) {
+                    alarm.snooze(now_local);
+                }
+            }
+            AlertKind::Timer => {
+                if let Some(timer) = self.timer_mut(alert.source_id) {
+                    timer.total = timer.total.max(SNOOZE);
+                    timer.remaining = SNOOZE;
+                    timer.finished = false;
+                    timer.start(now);
+                }
+            }
+        }
+        self.alerts.retain(|other| other.id != alert.id);
+        if self.alerts.is_empty() {
+            effects.push(Effect::StopAudio);
+        }
+    }
+
     /// Advance every time-dependent subsystem.
     pub fn tick(&mut self, now: Instant, wall: SystemTime) -> Vec<Effect> {
         let mut effects = Vec::new();
@@ -242,9 +274,14 @@ impl Engine {
                 self.clock.mark_stale();
                 self.schedule.on_wake(now);
             }
-            let now_local = self.local_now(wall);
-            for alarm in &mut self.alarms {
-                alarm.compute_next(now_local);
+            if info.direction() == JumpDirection::Backward {
+                // A backward clock change can leave `next_fire` a day too far
+                // out. Forward jumps (sleep) must not pre-recompute: check_due
+                // decides between ringing inside the grace window and a miss.
+                let now_local = self.local_now(wall);
+                for alarm in &mut self.alarms {
+                    alarm.compute_next(now_local);
+                }
             }
         }
 
@@ -286,7 +323,11 @@ impl Engine {
                     fired_alarms.push((alarm.id, alarm.sound.clone(), alarm.label.clone()))
                 }
                 AlarmCheck::Missed => {
-                    warn!(alarm = %alarm.label, "alarm was missed while asleep; rescheduled")
+                    warn!(
+                        alarm = %alarm.label,
+                        enabled = alarm.enabled,
+                        "alarm was missed while asleep"
+                    )
                 }
                 AlarmCheck::Disabled | AlarmCheck::Waiting => {}
             }
@@ -303,7 +344,7 @@ impl Engine {
         // NTP polling. Abandon queries that never produced a result so the clock
         // state can never hang in `Syncing`.
         if let Some(started) = self.ntp_started {
-            if now.saturating_duration_since(started) > NTP_IN_FLIGHT_TIMEOUT {
+            if now.saturating_duration_since(started) >= NTP_IN_FLIGHT_TIMEOUT {
                 warn!("NTP query timed out without a result; resetting state");
                 self.ntp_in_flight = false;
                 self.ntp_started = None;
@@ -435,26 +476,15 @@ impl Engine {
             DaemonCommand::AlertSnooze(id) => {
                 let alert = self.alerts.iter().find(|alert| alert.id == id).cloned();
                 if let Some(alert) = alert {
-                    let now_local = self.local_now(wall);
-                    match alert.kind {
-                        AlertKind::Alarm => {
-                            if let Some(alarm) = self.alarm_mut(alert.source_id) {
-                                alarm.snooze(now_local);
-                            }
-                        }
-                        AlertKind::Timer => {
-                            if let Some(timer) = self.timer_mut(alert.source_id) {
-                                timer.total = timer.total.max(SNOOZE);
-                                timer.remaining = SNOOZE;
-                                timer.finished = false;
-                                timer.start(now);
-                            }
-                        }
-                    }
-                    self.alerts.retain(|other| other.id != id);
-                    if self.alerts.is_empty() {
-                        effects.push(Effect::StopAudio);
-                    }
+                    self.snooze_alert(alert, now, wall, &mut effects);
+                }
+            }
+            DaemonCommand::AlertSnoozeLatest => {
+                // Newest first: alerts are appended in firing order. Used by the
+                // tray while hidden, where the UI snapshot may be stale.
+                let alert = self.alerts.last().cloned();
+                if let Some(alert) = alert {
+                    self.snooze_alert(alert, now, wall, &mut effects);
                 }
             }
             DaemonCommand::NtpSyncNow => {
@@ -472,6 +502,12 @@ impl Engine {
                 }
             }
             DaemonCommand::NtpResult { server, result } => {
+                if !self.ntp_in_flight {
+                    // Duplicate or late reply (e.g. after the in-flight timeout):
+                    // never apply one sample twice.
+                    debug!(server = %server, "ignoring NTP result with no query in flight");
+                    return effects;
+                }
                 self.ntp_in_flight = false;
                 self.ntp_started = None;
                 if self.schedule.mode() == NtpMode::Off {
@@ -498,6 +534,10 @@ impl Engine {
                 }
             }
             DaemonCommand::PreviewSound(sound) => effects.push(Effect::PreviewSound(sound)),
+            DaemonCommand::TestNotification => effects.push(Effect::Notify {
+                title: "Efficient Timer".to_string(),
+                body: "Test notification: desktop alerts are working.".to_string(),
+            }),
             DaemonCommand::RequestSnapshot | DaemonCommand::Shutdown => {}
         }
         effects
@@ -539,7 +579,18 @@ impl Engine {
                 );
             }
         }
-        if let Some(due) = self.schedule.due_in(now) {
+        if self.ntp_in_flight {
+            // A wake can re-arm the schedule while a query is still in flight.
+            // Waiting on the schedule would spin at zero; wait for the result or
+            // the in-flight timeout instead.
+            let remaining = self
+                .ntp_started
+                .map(|started| {
+                    NTP_IN_FLIGHT_TIMEOUT.saturating_sub(now.saturating_duration_since(started))
+                })
+                .unwrap_or(NTP_IN_FLIGHT_TIMEOUT);
+            consider(remaining.min(Duration::from_secs(30)));
+        } else if let Some(due) = self.schedule.due_in(now) {
             consider(due);
         }
         // Periodic re-check for sleep/wake while anything time-sensitive is armed.
@@ -874,23 +925,33 @@ mod tests {
             },
             measured_at: wall,
         };
+        e.tick(now + Duration::from_secs(5), wall + Duration::from_secs(5));
+        assert!(e.ntp_in_flight());
         e.handle(
             DaemonCommand::NtpResult {
                 server: "srv".into(),
                 result: Ok(sample),
             },
-            now,
-            wall,
+            now + Duration::from_secs(5),
+            wall + Duration::from_secs(5),
         );
+        assert_eq!(e.clock().state(), crate::clock::NtpState::Synced);
+        // The next query is due after the base interval; arm it again.
+        e.tick(
+            now + Duration::from_secs(906),
+            wall + Duration::from_secs(906),
+        );
+        assert!(e.ntp_in_flight());
         e.handle(
             DaemonCommand::NtpResult {
                 server: "srv".into(),
                 result: Err("timeout".into()),
             },
-            now,
-            wall,
+            now + Duration::from_secs(906),
+            wall + Duration::from_secs(906),
         );
         assert_eq!(e.clock().state(), crate::clock::NtpState::Stale);
+        assert_eq!(e.clock().last_error(), Some("timeout"));
     }
 
     #[test]
@@ -927,13 +988,14 @@ mod tests {
             },
             measured_at: wall,
         };
+        e.tick(now + Duration::from_secs(5), wall + Duration::from_secs(5));
         e.handle(
             DaemonCommand::NtpResult {
                 server: "srv".into(),
                 result: Ok(sample),
             },
-            now,
-            wall,
+            now + Duration::from_secs(5),
+            wall + Duration::from_secs(5),
         );
         let ntp = no_ntp_config().ntp;
         e.handle(DaemonCommand::NtpApplySettings(ntp), now, wall);
@@ -1096,6 +1158,498 @@ mod tests {
         let wait = e.next_wait(now).expect("timer deadline");
         assert!(wait <= Duration::from_secs(120));
         assert!(wait >= Duration::from_secs(119));
+    }
+
+    fn next_minute_spec(wall: SystemTime, label: &str, days: [bool; 7]) -> AlarmSpec {
+        let base = DateTime::<Local>::from(wall);
+        let target = base + chrono::Duration::minutes(1);
+        AlarmSpec {
+            hour: target.hour() as u8,
+            minute: target.minute() as u8,
+            label: label.into(),
+            days,
+            sound: None,
+            snooze_minutes: 5,
+            enabled: true,
+        }
+    }
+
+    /// Wall-clock time from `wall` to `next` plus `extra`.
+    fn sleep_past(wall: SystemTime, next: &DateTime<Local>, extra: Duration) -> Duration {
+        let base = DateTime::<Local>::from(wall);
+        (*next - base).to_std().unwrap_or_default() + extra
+    }
+
+    fn play_alert_count(effects: &[Effect]) -> usize {
+        effects
+            .iter()
+            .filter(|effect| matches!(effect, Effect::PlayAlert { .. }))
+            .count()
+    }
+
+    fn looped_chime_count(effects: &[Effect]) -> usize {
+        effects
+            .iter()
+            .filter(|effect| matches!(effect, Effect::PlayAlert { looping: false, .. }))
+            .count()
+    }
+
+    #[test]
+    fn semi_automatic_mode_resyncs_after_sleep() {
+        let mut config = Config::default();
+        config.ntp.mode = NtpMode::SemiAutomatic;
+        let mut e = engine(&config);
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        // Before the startup delay: only the wake path can arm a query.
+        let effects = e.tick(
+            now + Duration::from_secs(1),
+            wall + Duration::from_secs(3600),
+        );
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::StartNtp { .. })));
+    }
+
+    #[test]
+    fn sleep_jump_within_grace_fires_late_alarm() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(
+            DaemonCommand::AlarmAdd(next_minute_spec(wall, "late", [true; 7])),
+            now,
+            wall,
+        );
+        let next = e.alarms()[0].next_fire.expect("scheduled");
+        let sleep = sleep_past(wall, &next, Duration::from_secs(10));
+        // Monotonic advances one second while wall time advanced by the sleep.
+        let effects = e.tick(now + Duration::from_secs(1), wall + sleep);
+        assert_eq!(play_alert_count(&effects), 1);
+        assert_eq!(e.alerts().len(), 1);
+        assert!(e.alarms()[0].next_fire.expect("rescheduled") > next);
+    }
+
+    #[test]
+    fn sleep_jump_beyond_grace_marks_missed_and_reschedules() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(
+            DaemonCommand::AlarmAdd(next_minute_spec(wall, "missed", [true; 7])),
+            now,
+            wall,
+        );
+        let next = e.alarms()[0].next_fire.expect("scheduled");
+        let effects = e.tick(
+            now + Duration::from_secs(1),
+            wall + Duration::from_secs(2 * 3600),
+        );
+        assert_eq!(play_alert_count(&effects), 0);
+        assert!(e.alerts().is_empty());
+        assert!(e.alarms()[0].next_fire.expect("rescheduled") > next);
+    }
+
+    #[test]
+    fn missed_one_shot_alarm_is_disabled_by_engine() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(
+            DaemonCommand::AlarmAdd(next_minute_spec(wall, "once", [false; 7])),
+            now,
+            wall,
+        );
+        e.tick(
+            now + Duration::from_secs(1),
+            wall + Duration::from_secs(2 * 3600),
+        );
+        assert!(!e.alarms()[0].enabled);
+        assert!(e.alarms()[0].next_fire.is_none());
+        e.check_invariants().expect("valid after missed one-shot");
+    }
+
+    #[test]
+    fn three_timers_change_independently() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(timer_add(Duration::from_secs(10), true), now, wall);
+        e.handle(timer_add(Duration::from_secs(20), true), now, wall);
+        e.handle(timer_add(Duration::from_secs(30), false), now, wall);
+        let ids: Vec<u64> = e.timers().iter().map(|timer| timer.id).collect();
+        assert_eq!(ids.len(), 3);
+
+        e.handle(
+            DaemonCommand::TimerPause(ids[1]),
+            now + Duration::from_secs(5),
+            wall,
+        );
+        assert_eq!(e.timers()[1].remaining, Duration::from_secs(15));
+
+        e.tick(
+            now + Duration::from_secs(11),
+            wall + Duration::from_secs(11),
+        );
+        assert_eq!(e.alerts().len(), 1);
+        assert_eq!(e.alerts()[0].source_id, ids[0]);
+        assert_eq!(e.timers()[1].remaining, Duration::from_secs(15));
+        assert!(!e.timers()[2].running);
+
+        e.handle(
+            DaemonCommand::TimerStart(ids[1]),
+            now + Duration::from_secs(12),
+            wall,
+        );
+        e.handle(
+            DaemonCommand::TimerStart(ids[2]),
+            now + Duration::from_secs(12),
+            wall,
+        );
+        e.tick(
+            now + Duration::from_secs(28),
+            wall + Duration::from_secs(28),
+        );
+        assert_eq!(e.alerts().len(), 2);
+        assert!(e.timers()[2].running);
+        e.tick(
+            now + Duration::from_secs(43),
+            wall + Duration::from_secs(43),
+        );
+        assert_eq!(e.alerts().len(), 3);
+    }
+
+    #[test]
+    fn delete_one_timer_keeps_its_siblings_and_ids() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(timer_add(Duration::from_secs(10), true), now, wall);
+        e.handle(timer_add(Duration::from_secs(20), true), now, wall);
+        e.handle(timer_add(Duration::from_secs(30), true), now, wall);
+        let ids: Vec<u64> = e.timers().iter().map(|timer| timer.id).collect();
+        e.handle(DaemonCommand::TimerDelete(ids[1]), now, wall);
+        let remaining: Vec<u64> = e.timers().iter().map(|timer| timer.id).collect();
+        assert_eq!(remaining, [ids[0], ids[2]]);
+        assert!(e.timers().iter().all(|timer| timer.running));
+        e.check_invariants().expect("siblings intact");
+    }
+
+    #[test]
+    fn snooze_affects_only_the_alerted_timer() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(timer_add(Duration::from_secs(1), true), now, wall);
+        e.handle(timer_add(Duration::from_secs(1), true), now, wall);
+        e.tick(now + Duration::from_secs(2), wall + Duration::from_secs(2));
+        assert_eq!(e.alerts().len(), 2);
+        let first = e.alerts()[0].id;
+        let effects = e.handle(
+            DaemonCommand::AlertSnooze(first),
+            now + Duration::from_secs(2),
+            wall,
+        );
+        assert!(effects.is_empty(), "another alert is still ringing");
+        assert_eq!(e.alerts().len(), 1);
+        assert!(e.timers()[0].running);
+        assert_eq!(e.timers()[0].remaining, SNOOZE);
+        assert!(e.timers()[1].finished);
+        assert!(!e.timers()[1].running);
+        e.check_invariants().expect("valid after snooze");
+    }
+
+    #[test]
+    fn looping_timer_defers_its_chime_while_another_alert_is_active() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(timer_add(Duration::from_secs(1), true), now, wall);
+        e.handle(
+            DaemonCommand::TimerAdd {
+                name: "loop".into(),
+                total: Duration::from_secs(1),
+                looping: true,
+                sound: None,
+                start: true,
+            },
+            now,
+            wall,
+        );
+        // Both hit zero at one second: the alert wins, the loop stays silent.
+        let effects = e.tick(now + Duration::from_secs(2), wall + Duration::from_secs(2));
+        assert_eq!(e.alerts().len(), 1);
+        assert_eq!(looped_chime_count(&effects), 0);
+        let effects = e.tick(now + Duration::from_secs(3), wall + Duration::from_secs(3));
+        assert_eq!(looped_chime_count(&effects), 0);
+        // Dismissing the alert lets the next loop chime.
+        let alert = e.alerts()[0].id;
+        e.handle(
+            DaemonCommand::AlertDismiss(alert),
+            now + Duration::from_secs(3),
+            wall,
+        );
+        let effects = e.tick(now + Duration::from_secs(4), wall + Duration::from_secs(4));
+        assert_eq!(looped_chime_count(&effects), 1);
+    }
+
+    #[test]
+    fn two_alarms_in_the_same_minute_both_fire_once() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(
+            DaemonCommand::AlarmAdd(next_minute_spec(wall, "a", [true; 7])),
+            now,
+            wall,
+        );
+        e.handle(
+            DaemonCommand::AlarmAdd(next_minute_spec(wall, "b", [true; 7])),
+            now,
+            wall,
+        );
+        let next = e.alarms()[0].next_fire.expect("scheduled");
+        assert!(e.alarms()[1].next_fire == e.alarms()[0].next_fire);
+        let sleep = sleep_past(wall, &next, Duration::from_secs(1));
+        let effects = e.tick(now + Duration::from_secs(1), wall + sleep);
+        assert_eq!(play_alert_count(&effects), 2);
+        assert_eq!(e.alerts().len(), 2);
+        // A second tick in the same minute must not refire either alarm.
+        let effects = e.tick(
+            now + Duration::from_secs(2),
+            wall + sleep + Duration::from_secs(1),
+        );
+        assert_eq!(play_alert_count(&effects), 0);
+        assert_eq!(e.alerts().len(), 2);
+    }
+
+    #[test]
+    fn snooze_then_tick_in_the_same_minute_does_not_refire() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(
+            DaemonCommand::AlarmAdd(next_minute_spec(wall, "s", [true; 7])),
+            now,
+            wall,
+        );
+        let next = e.alarms()[0].next_fire.expect("scheduled");
+        let sleep = sleep_past(wall, &next, Duration::from_secs(1));
+        e.tick(now + Duration::from_secs(1), wall + sleep);
+        assert_eq!(e.alerts().len(), 1);
+        let alert = e.alerts()[0].id;
+        e.handle(
+            DaemonCommand::AlertSnooze(alert),
+            now + Duration::from_secs(1),
+            wall + sleep,
+        );
+        assert!(e.alerts().is_empty());
+        let effects = e.tick(
+            now + Duration::from_secs(2),
+            wall + sleep + Duration::from_secs(2),
+        );
+        assert_eq!(play_alert_count(&effects), 0);
+        assert!(e.alarms()[0].snoozed_until.is_some());
+    }
+
+    #[test]
+    fn backward_jump_recomputes_alarm_to_earlier_occurrence() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(
+            DaemonCommand::AlarmAdd(next_minute_spec(wall, "back", [true; 7])),
+            now,
+            wall,
+        );
+        let next = e.alarms()[0].next_fire.expect("scheduled");
+        // A two-hour sleep misses the alarm and reschedules it for tomorrow.
+        e.tick(
+            now + Duration::from_secs(1),
+            wall + Duration::from_secs(2 * 3600),
+        );
+        let after_miss = e.alarms()[0].next_fire.expect("rescheduled");
+        assert!(after_miss > next);
+        // The clock is corrected backwards: the alarm returns to its original
+        // occurrence instead of waiting a day.
+        e.tick(now + Duration::from_secs(2), wall - Duration::from_secs(30));
+        assert_eq!(e.alarms()[0].next_fire, Some(next));
+    }
+
+    #[test]
+    fn backward_clock_jump_then_forward_does_not_refire_within_grace() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(
+            DaemonCommand::AlarmAdd(next_minute_spec(wall, "jump", [true; 7])),
+            now,
+            wall,
+        );
+        let next = e.alarms()[0].next_fire.expect("scheduled");
+        let fire = sleep_past(wall, &next, Duration::from_secs(1));
+        e.tick(now + Duration::from_secs(1), wall + fire);
+        assert_eq!(e.alerts().len(), 1);
+        // Backward jump of two minutes, then forward into the same fired minute.
+        e.tick(
+            now + Duration::from_secs(2),
+            wall + fire - Duration::from_secs(120),
+        );
+        let effects = e.tick(
+            now + Duration::from_secs(3),
+            wall + fire - Duration::from_secs(30),
+        );
+        assert_eq!(play_alert_count(&effects), 0);
+        assert_eq!(e.alerts().len(), 1);
+    }
+
+    #[test]
+    fn next_wait_is_not_zero_while_ntp_in_flight_after_wake() {
+        let mut e = engine(&Config::default());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        let effects = e.tick(now + Duration::from_secs(5), wall + Duration::from_secs(5));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::StartNtp { .. })));
+        assert!(e.ntp_in_flight());
+        // Wake re-arms the schedule while the query is still in flight.
+        e.tick(
+            now + Duration::from_secs(6),
+            wall + Duration::from_secs(3606),
+        );
+        assert!(e.ntp_in_flight());
+        let wait = e.next_wait(now + Duration::from_secs(6)).expect("deadline");
+        assert!(wait > Duration::ZERO, "must not busy-spin");
+        assert!(wait <= NTP_IN_FLIGHT_TIMEOUT);
+    }
+
+    #[test]
+    fn duplicate_ntp_result_is_ignored() {
+        let mut e = engine(&Config::default());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.tick(now + Duration::from_secs(5), wall + Duration::from_secs(5));
+        let sample = NtpSample {
+            adjustment: ClockAdjustment {
+                offset_ms: 123.0,
+                rtt_ms: 45.0,
+            },
+            measured_at: wall,
+        };
+        e.handle(
+            DaemonCommand::NtpResult {
+                server: "srv".into(),
+                result: Ok(sample),
+            },
+            now + Duration::from_secs(5),
+            wall + Duration::from_secs(5),
+        );
+        assert_eq!(e.clock().offset_ms(), 123);
+        let duplicate = NtpSample {
+            adjustment: ClockAdjustment {
+                offset_ms: 999.0,
+                rtt_ms: 1.0,
+            },
+            measured_at: wall,
+        };
+        e.handle(
+            DaemonCommand::NtpResult {
+                server: "srv".into(),
+                result: Ok(duplicate),
+            },
+            now + Duration::from_secs(5),
+            wall + Duration::from_secs(5),
+        );
+        assert_eq!(e.clock().offset_ms(), 123);
+    }
+
+    #[test]
+    fn late_ntp_result_after_timeout_is_ignored() {
+        let mut e = engine(&Config::default());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.tick(now + Duration::from_secs(5), wall + Duration::from_secs(5));
+        assert!(e.ntp_in_flight());
+        // Let the in-flight timeout expire.
+        e.tick(
+            now + Duration::from_secs(20),
+            wall + Duration::from_secs(20),
+        );
+        assert!(!e.ntp_in_flight());
+        let failures = e.schedule().consecutive_failures();
+        let interval = e.schedule().current_interval();
+        let sample = NtpSample {
+            adjustment: ClockAdjustment {
+                offset_ms: 250.0,
+                rtt_ms: 10.0,
+            },
+            measured_at: wall,
+        };
+        e.handle(
+            DaemonCommand::NtpResult {
+                server: "srv".into(),
+                result: Ok(sample),
+            },
+            now + Duration::from_secs(20),
+            wall + Duration::from_secs(20),
+        );
+        assert_ne!(e.clock().state(), crate::clock::NtpState::Synced);
+        assert_eq!(e.clock().offset_ms(), 0);
+        assert_eq!(e.schedule().consecutive_failures(), failures);
+        assert_eq!(e.schedule().current_interval(), interval);
+    }
+
+    #[test]
+    fn alert_snooze_latest_snoozes_newest_alert() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(timer_add(Duration::from_secs(1), true), now, wall);
+        e.handle(timer_add(Duration::from_secs(1), true), now, wall);
+        e.tick(now + Duration::from_secs(2), wall + Duration::from_secs(2));
+        assert_eq!(e.alerts().len(), 2);
+        let older = e.alerts()[0].source_id;
+        let newest = e.alerts()[1].source_id;
+        e.handle(
+            DaemonCommand::AlertSnoozeLatest,
+            now + Duration::from_secs(2),
+            wall,
+        );
+        assert_eq!(e.alerts().len(), 1);
+        assert_eq!(e.alerts()[0].source_id, older);
+        let newest_timer = e
+            .timers()
+            .iter()
+            .find(|timer| timer.id == newest)
+            .expect("newest timer");
+        assert!(newest_timer.running);
+        assert_eq!(newest_timer.remaining, SNOOZE);
+        let older_timer = e
+            .timers()
+            .iter()
+            .find(|timer| timer.id == older)
+            .expect("older timer");
+        assert!(older_timer.finished);
+    }
+
+    #[test]
+    fn alert_dismiss_all_clears_every_alert_and_stops_audio() {
+        let mut e = engine(&no_ntp_config());
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        e.handle(timer_add(Duration::from_secs(1), true), now, wall);
+        e.handle(timer_add(Duration::from_secs(1), true), now, wall);
+        e.tick(now + Duration::from_secs(2), wall + Duration::from_secs(2));
+        assert_eq!(e.alerts().len(), 2);
+        let effects = e.handle(
+            DaemonCommand::AlertDismissAll,
+            now + Duration::from_secs(2),
+            wall,
+        );
+        assert!(e.alerts().is_empty());
+        assert_eq!(effects, vec![Effect::StopAudio]);
+        e.check_invariants().expect("valid after dismiss all");
     }
 
     use chrono::Timelike;

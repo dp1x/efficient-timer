@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Local, Offset};
 use chrono_tz::Tz;
-use egui::{RichText, TextEdit, Ui};
+use egui::{RichText, Ui};
 
 use crate::cities::{lookup_city, CityEntry, CITIES};
 use crate::config::{Config, Precision};
@@ -10,6 +10,18 @@ use crate::format;
 
 use crate::ui::widgets::{ColumnWidth, IconKind};
 use crate::ui::{theme, widgets};
+
+/// World table column widths (sum of fixed = 266).
+fn column_specs() -> [(&'static str, ColumnWidth); 6] {
+    [
+        ("City", ColumnWidth::Stretch),
+        ("Time", ColumnWidth::Fixed(86.0)),
+        ("Date", ColumnWidth::Fixed(70.0)),
+        ("UTC", ColumnWidth::Fixed(46.0)),
+        ("Diff", ColumnWidth::Fixed(40.0)),
+        ("", ColumnWidth::Fixed(24.0)),
+    ]
+}
 
 /// World clock tab UI state.
 #[derive(Debug, Default)]
@@ -30,15 +42,22 @@ pub fn show(
     widgets::group_box(ui, "World Clock", |ui| {
         ui.horizontal(|ui| {
             ui.label("Add city");
-            let response = ui.add(
-                TextEdit::singleline(&mut state.search)
-                    .hint_text("dubai, nyc, tokyo...")
-                    .desired_width((ui.available_width() - 48.0).max(40.0)),
+            let response = widgets::input(
+                ui,
+                &mut state.search,
+                "dubai, nyc, tokyo...",
+                false,
+                140.0,
             );
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if widgets::button(ui, "Add").clicked() || enter {
                 add_first_match(state, config);
             }
+            ui.label(
+                RichText::new("100+ cities by name, alias or airport code")
+                    .size(10.0)
+                    .color(theme::TEXT_MUTED),
+            );
         });
         if !state.search.trim().is_empty() {
             let matches = suggestions(&state.search, 8);
@@ -75,108 +94,106 @@ pub fn show(
             );
         });
     });
+    ui.add_space(5.0);
 
     let preview = preview_time(now, state.scrub_hours);
     let local_offset = preview.offset().fix().local_minus_utc();
     let mut deletions: Vec<usize> = Vec::new();
     let title = format!("Pinned Cities · {}", config.world_clocks.len());
     let remaining = ui.available_size();
-    ui.allocate_ui_with_layout(remaining, egui::Layout::top_down(egui::Align::Min), |ui| {
-        widgets::group_box(ui, &title, |ui| {
-            widgets::table_well(ui, |ui| {
-                let columns = widgets::resolve_columns(
-                    ui.available_width() - widgets::SCROLLBAR_RESERVE,
-                    &[
-                        ("City", ColumnWidth::Stretch),
-                        ("Local Time", ColumnWidth::Fixed(58.0)),
-                        ("Date", ColumnWidth::Fixed(66.0)),
-                        ("UTC", ColumnWidth::Fixed(44.0)),
-                        ("Diff", ColumnWidth::Fixed(38.0)),
-                        ("", ColumnWidth::Fixed(22.0)),
-                    ],
-                );
-                widgets::list_header(ui, &columns);
-                egui::ScrollArea::vertical()
-                    .scroll_bar_visibility(
-                        egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                    )
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if config.world_clocks.is_empty() {
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new("No pinned cities - search above to add one.")
-                                    .italics()
-                                    .size(11.0)
-                                    .color(theme::TEXT_MUTED),
-                            );
-                        }
-                        for (index, tz_name) in config.world_clocks.iter().enumerate() {
-                            widgets::table_row(ui, index % 2 == 1, |ui| {
-                                let display = city_display_name(tz_name);
-                                widgets::cell(ui, &display, columns[0].1, false, false);
-                                match tz_name.parse::<Tz>() {
-                                    Ok(tz) => {
-                                        let local = preview.with_timezone(&tz);
-                                        widgets::cell(
-                                            ui,
-                                            &format::format_clock(&local, precision),
-                                            columns[1].1,
-                                            true,
-                                            false,
-                                        );
-                                        widgets::cell(
-                                            ui,
-                                            &local.format("%Y-%m-%d").to_string(),
-                                            columns[2].1,
-                                            true,
-                                            false,
-                                        );
-                                        widgets::cell(
-                                            ui,
-                                            &format::format_utc_offset(&local),
-                                            columns[3].1,
-                                            true,
-                                            false,
-                                        );
-                                        let tz_offset = local.offset().fix().local_minus_utc();
-                                        widgets::cell_colored(
-                                            ui,
-                                            &diff_label(tz_offset - local_offset),
-                                            columns[4].1,
-                                            true,
-                                            false,
-                                            if tz_offset == local_offset {
-                                                theme::TEXT_MUTED
-                                            } else {
-                                                theme::BLACK
-                                            },
-                                        );
+    ui.allocate_ui_with_layout(
+        remaining,
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            widgets::group_box(ui, &title, |ui| {
+                widgets::table_well(ui, |ui| {
+                    let columns = widgets::resolve_columns(ui.available_width(), &column_specs());
+                    widgets::list_header(ui, &columns);
+                    egui::ScrollArea::vertical()
+                        .scroll_bar_visibility(
+                            egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                        )
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if config.world_clocks.is_empty() {
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new("No pinned cities - search above to add one.")
+                                        .italics()
+                                        .size(11.0)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                            }
+                            for (index, tz_name) in config.world_clocks.iter().enumerate() {
+                                widgets::table_row(ui, index % 2 == 1, |ui| {
+                                    let display = city_display_name(tz_name);
+                                    widgets::cell(ui, &display, columns[0].1, false, false);
+                                    match tz_name.parse::<Tz>() {
+                                        Ok(tz) => {
+                                            let local = preview.with_timezone(&tz);
+                                            widgets::cell(
+                                                ui,
+                                                &format::format_clock(&local, precision),
+                                                columns[1].1,
+                                                true,
+                                                false,
+                                            );
+                                            widgets::cell(
+                                                ui,
+                                                &local.format("%Y-%m-%d").to_string(),
+                                                columns[2].1,
+                                                true,
+                                                false,
+                                            );
+                                            widgets::cell(
+                                                ui,
+                                                &format::format_utc_offset(&local),
+                                                columns[3].1,
+                                                true,
+                                                false,
+                                            );
+                                            let tz_offset =
+                                                local.offset().fix().local_minus_utc();
+                                            widgets::cell_colored(
+                                                ui,
+                                                &diff_label(tz_offset - local_offset),
+                                                columns[4].1,
+                                                true,
+                                                false,
+                                                if tz_offset == local_offset {
+                                                    theme::TEXT_MUTED
+                                                } else {
+                                                    theme::BLACK
+                                                },
+                                            );
+                                        }
+                                        Err(_) => {
+                                            let width: f32 = columns[1..5]
+                                                .iter()
+                                                .map(|(_, width)| width)
+                                                .sum();
+                                            widgets::cell_colored(
+                                                ui,
+                                                &format!("invalid zone: {tz_name}"),
+                                                width,
+                                                false,
+                                                false,
+                                                theme::LED_RED,
+                                            );
+                                        }
                                     }
-                                    Err(_) => {
-                                        let width: f32 =
-                                            columns[1..5].iter().map(|(_, width)| width).sum();
-                                        widgets::cell_colored(
-                                            ui,
-                                            &format!("invalid zone: {tz_name}"),
-                                            width,
-                                            false,
-                                            false,
-                                            theme::LED_RED,
-                                        );
+                                    if widgets::icon_button(ui, IconKind::Delete, true, "Unpin")
+                                        .clicked()
+                                    {
+                                        deletions.push(index);
                                     }
-                                }
-                                if widgets::icon_button(ui, IconKind::Delete, true, "Unpin")
-                                    .clicked()
-                                {
-                                    deletions.push(index);
-                                }
-                            });
-                        }
-                    });
+                                });
+                            }
+                        });
+                });
             });
-        });
-    });
+        },
+    );
     for index in deletions.into_iter().rev() {
         if index < config.world_clocks.len() {
             config.world_clocks.remove(index);
@@ -300,5 +317,13 @@ mod tests {
     fn resolve_uses_the_alias_table() {
         assert_eq!(resolve("dubai").map(|city| city.name), Some("Dubai"));
         assert_eq!(resolve("atlantis"), None);
+    }
+
+    #[test]
+    fn columns_sum_to_the_full_width() {
+        let columns = widgets::resolve_columns(500.0, &column_specs());
+        let total: f32 = columns.iter().map(|(_, width)| width).sum();
+        assert!((total - 500.0).abs() < 0.01);
+        assert!(columns[0].1 > 200.0);
     }
 }

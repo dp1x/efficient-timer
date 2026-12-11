@@ -24,7 +24,7 @@ pub enum AlarmCheck {
     Waiting,
     /// Just fired.
     Fired,
-    /// Was due long ago (system slept) and has been rescheduled.
+    /// Was due long ago (system slept): skipped, then rescheduled or disabled.
     Missed,
 }
 
@@ -154,7 +154,14 @@ impl Alarm {
             if now < snooze_at {
                 return AlarmCheck::Waiting;
             }
+            let late = now.signed_duration_since(snooze_at).to_std().unwrap_or_default();
             self.snoozed_until = None;
+            if late > grace {
+                // The snooze expired while the system slept: a hours-late ring
+                // is a miss, not an alert.
+                self.miss(now);
+                return AlarmCheck::Missed;
+            }
             self.last_fired_minute = Some(epoch_minute(&now));
             if self.is_one_shot() {
                 self.enabled = false;
@@ -174,7 +181,7 @@ impl Alarm {
         let late = now.signed_duration_since(next).to_std().unwrap_or_default();
         let scheduled_minute = epoch_minute(&next);
         if late > grace {
-            self.compute_next(now);
+            self.miss(now);
             return AlarmCheck::Missed;
         }
         if self.last_fired_minute == Some(scheduled_minute) {
@@ -189,6 +196,17 @@ impl Alarm {
             self.compute_next(now);
         }
         AlarmCheck::Fired
+    }
+
+    /// A scheduled occurrence was slept through: one-shots are spent, repeating
+    /// alarms move on to their next occurrence.
+    fn miss(&mut self, now: DateTime<Local>) {
+        if self.is_one_shot() {
+            self.enabled = false;
+            self.next_fire = None;
+        } else {
+            self.compute_next(now);
+        }
     }
 
     /// Postpone the next alert by the configured snooze duration.
@@ -214,13 +232,35 @@ impl Alarm {
 mod tests {
     use super::*;
     use chrono::{Offset, Timelike};
-    use chrono_tz::America::New_York;
+    use chrono_tz::America::{New_York, Santiago};
+    use chrono_tz::Australia::{Lord_Howe, Sydney};
 
     fn ny(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<chrono_tz::Tz> {
         New_York
             .with_ymd_and_hms(y, m, d, h, min, 0)
             .earliest()
             .expect("valid NY time")
+    }
+
+    fn sydney(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<chrono_tz::Tz> {
+        Sydney
+            .with_ymd_and_hms(y, m, d, h, min, 0)
+            .earliest()
+            .expect("valid Sydney time")
+    }
+
+    fn lord_howe(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<chrono_tz::Tz> {
+        Lord_Howe
+            .with_ymd_and_hms(y, m, d, h, min, 0)
+            .earliest()
+            .expect("valid Lord Howe time")
+    }
+
+    fn santiago(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<chrono_tz::Tz> {
+        Santiago
+            .with_ymd_and_hms(y, m, d, h, min, 0)
+            .earliest()
+            .expect("valid Santiago time")
     }
 
     #[test]
@@ -275,6 +315,59 @@ mod tests {
         assert_eq!(next.date_naive().to_string(), "2026-11-01");
         assert_eq!(next.format("%H:%M").to_string(), "01:30");
         assert_eq!(next.offset().fix().local_minus_utc(), -4 * 3600);
+    }
+
+    #[test]
+    fn second_ambiguous_occurrence_is_never_scheduled() {
+        // After the earliest 01:30 the repeated 01:30 EST is skipped: the next
+        // occurrence is the following day.
+        let first = ny(2026, 11, 1, 1, 30);
+        let next = next_occurrence(&New_York, first, 1, 30, &[false; 7]).expect("next");
+        assert_eq!(next.date_naive().to_string(), "2026-11-02");
+    }
+
+    #[test]
+    fn southern_hemisphere_dst_spring_forward() {
+        // Sydney DST begins 2026-10-04 at 02:00 -> 03:00; 02:30 does not exist.
+        let after = sydney(2026, 10, 4, 0, 0);
+        let next = next_occurrence(&Sydney, after, 2, 30, &[false; 7]).expect("next");
+        assert_eq!(next.date_naive().to_string(), "2026-10-04");
+        assert_eq!(next.format("%H:%M").to_string(), "03:30");
+        assert_eq!(next.offset().fix().local_minus_utc(), 11 * 3600);
+    }
+
+    #[test]
+    fn half_hour_dst_shift() {
+        // Lord Howe shifts by 30 minutes: 2026-10-04 02:00 -> 02:30, so 02:15
+        // does not exist and slides forward one hour.
+        let after = lord_howe(2026, 10, 4, 0, 0);
+        let next = next_occurrence(&Lord_Howe, after, 2, 15, &[false; 7]).expect("next");
+        assert_eq!(next.date_naive().to_string(), "2026-10-04");
+        assert_eq!(next.format("%H:%M").to_string(), "03:15");
+        assert_eq!(next.offset().fix().local_minus_utc(), 11 * 3600);
+    }
+
+    #[test]
+    fn midnight_dst_transition() {
+        // Santiago DST begins 2026-09-06 at 00:00 -> 01:00; 00:30 does not exist.
+        let after = santiago(2026, 9, 5, 23, 0);
+        let next = next_occurrence(&Santiago, after, 0, 30, &[false; 7]).expect("next");
+        assert_eq!(next.date_naive().to_string(), "2026-09-06");
+        assert_eq!(next.format("%H:%M").to_string(), "01:30");
+        assert_eq!(next.offset().fix().local_minus_utc(), -3 * 3600);
+    }
+
+    #[test]
+    fn leap_day_and_year_boundary() {
+        // 2028 is a leap year: after 2028-02-28 noon the next 07:00 is Feb 29.
+        let after = ny(2028, 2, 28, 12, 0);
+        let next = next_occurrence(&New_York, after, 7, 0, &[false; 7]).expect("next");
+        assert_eq!(next.date_naive().to_string(), "2028-02-29");
+        // Year boundary: Dec 31 23:59 -> Jan 1 00:05.
+        let after = ny(2026, 12, 31, 23, 59);
+        let next = next_occurrence(&New_York, after, 0, 5, &[false; 7]).expect("next");
+        assert_eq!(next.date_naive().to_string(), "2027-01-01");
+        assert_eq!(next.format("%H:%M").to_string(), "00:05");
     }
 
     #[test]
@@ -347,6 +440,87 @@ mod tests {
     }
 
     #[test]
+    fn missed_one_shot_is_disabled_not_rescheduled() {
+        let now = Local::now();
+        let target = now + chrono::Duration::minutes(2);
+        let mut alarm = Alarm::new(
+            3,
+            target.hour() as u8,
+            target.minute() as u8,
+            "once",
+            [false; 7],
+            None,
+            5,
+        );
+        alarm.compute_next(now);
+        let next = alarm.next_fire.expect("next fire");
+        assert_eq!(
+            alarm.check_due(next + chrono::Duration::hours(2), DEFAULT_GRACE),
+            AlarmCheck::Missed
+        );
+        assert!(!alarm.enabled);
+        assert!(alarm.next_fire.is_none());
+        assert_eq!(alarm.check_due(next, DEFAULT_GRACE), AlarmCheck::Disabled);
+    }
+
+    #[test]
+    fn snooze_overdue_by_hours_is_missed_not_fired() {
+        let (mut alarm, now) = alarm_soon();
+        alarm.compute_next(now);
+        alarm.snooze(now);
+        let snooze_at = alarm.snoozed_until.expect("snoozed");
+        assert_eq!(
+            alarm.check_due(snooze_at + chrono::Duration::hours(3), DEFAULT_GRACE),
+            AlarmCheck::Missed
+        );
+        assert!(alarm.snoozed_until.is_none());
+        assert!(alarm.next_fire.expect("rescheduled") > snooze_at);
+    }
+
+    #[test]
+    fn grace_boundary_is_inclusive() {
+        let (mut alarm, now) = alarm_soon();
+        alarm.compute_next(now);
+        let next = alarm.next_fire.expect("next fire");
+        assert_eq!(
+            alarm.check_due(next + chrono::Duration::seconds(90), DEFAULT_GRACE),
+            AlarmCheck::Fired
+        );
+
+        let (mut alarm, now) = alarm_soon();
+        alarm.compute_next(now);
+        let next = alarm.next_fire.expect("next fire");
+        assert_eq!(
+            alarm.check_due(next + chrono::Duration::seconds(91), DEFAULT_GRACE),
+            AlarmCheck::Missed
+        );
+    }
+
+    #[test]
+    fn snooze_overdue_one_shot_is_disabled() {
+        let now = Local::now();
+        let target = now + chrono::Duration::minutes(2);
+        let mut alarm = Alarm::new(
+            4,
+            target.hour() as u8,
+            target.minute() as u8,
+            "once",
+            [false; 7],
+            None,
+            5,
+        );
+        alarm.compute_next(now);
+        alarm.snooze(now);
+        let snooze_at = alarm.snoozed_until.expect("snoozed");
+        assert_eq!(
+            alarm.check_due(snooze_at + chrono::Duration::minutes(30), DEFAULT_GRACE),
+            AlarmCheck::Missed
+        );
+        assert!(!alarm.enabled);
+        assert!(alarm.next_fire.is_none());
+    }
+
+    #[test]
     fn double_fire_guard_survives_rescheduling() {
         let (mut alarm, now) = alarm_soon();
         alarm.compute_next(now);
@@ -393,10 +567,12 @@ mod tests {
 
     #[test]
     fn epoch_minute_is_stable_within_a_minute() {
-        let now = Local::now();
+        // 2026-01-01T00:00:30Z: comfortably inside a minute, independent of the
+        // machine timezone.
+        let now = DateTime::<Local>::from(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_630),
+        );
         let later = now + chrono::Duration::seconds(1);
-        if now.timestamp() % 60 < 58 {
-            assert_eq!(epoch_minute(&now), epoch_minute(&later));
-        }
+        assert_eq!(epoch_minute(&now), epoch_minute(&later));
     }
 }

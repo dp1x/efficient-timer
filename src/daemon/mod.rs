@@ -25,8 +25,9 @@ use snapshot::Snapshot;
 
 /// Capacity of the UI -> daemon command queue.
 pub const COMMAND_QUEUE: usize = 256;
-/// Capacity of the daemon -> UI snapshot queue.
-pub const UPDATE_QUEUE: usize = 64;
+/// Capacity of the daemon -> UI snapshot queue. Snapshots carry deep clones,
+/// so the queue is deliberately shallow - the UI only ever needs the latest.
+pub const UPDATE_QUEUE: usize = 4;
 /// Capacity of the NTP request queue.
 pub const NTP_QUEUE: usize = 8;
 
@@ -60,16 +61,52 @@ impl DaemonHandle {
         (Self { tx: cmd_tx, join }, update_rx)
     }
 
-    /// Queue a command. Blocks if the queue is full; never panics.
+    /// Queue a command. Waits briefly if the queue is full; never panics and
+    /// never blocks the UI thread indefinitely.
     pub fn send(&self, command: DaemonCommand) {
-        if self.tx.send(command).is_err() {
-            warn!("timing daemon is not running; command dropped");
+        match self
+            .tx
+            .send_timeout(command, Duration::from_secs(1))
+        {
+            Ok(()) => {}
+            Err(crossbeam_channel::SendTimeoutError::Timeout(command)) => {
+                warn!("timing daemon is busy; command dropped: {command:?}");
+            }
+            Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => {
+                warn!("timing daemon is not running; command dropped");
+            }
         }
     }
 
     /// Clone the raw command sender (used by stress tests).
     pub fn sender(&self) -> Sender<DaemonCommand> {
         self.tx.clone()
+    }
+}
+
+/// Everything the UI needs to talk to the timing backend.
+pub trait CommandSink {
+    fn send(&self, command: DaemonCommand);
+}
+
+impl CommandSink for DaemonHandle {
+    fn send(&self, command: DaemonCommand) {
+        // Fully qualified to call the inherent method, not this trait method.
+        DaemonHandle::send(self, command);
+    }
+}
+
+/// Test sink that records commands instead of delivering them.
+#[cfg(test)]
+#[derive(Default)]
+pub struct NoopSink {
+    pub sent: std::cell::RefCell<Vec<DaemonCommand>>,
+}
+
+#[cfg(test)]
+impl CommandSink for NoopSink {
+    fn send(&self, command: DaemonCommand) {
+        self.sent.borrow_mut().push(command);
     }
 }
 
@@ -145,16 +182,29 @@ fn run_daemon(
         let now = Instant::now();
         let wall = SystemTime::now();
         let effects = engine.tick(now, wall);
-        apply_effects(effects, &audio, &ntp, &cmd_tx);
+        // Any effect implies a state change worth showing (alert fired, NTP
+        // started, audio stopped...): never lose it to the periodic throttle.
+        dirty |= !effects.is_empty();
+        apply_effects(effects, &audio, &ntp, &cmd_tx, &ctx, &ui_visible);
 
         let visible = ui_visible.load(Ordering::Relaxed);
         if visible && (dirty || now.duration_since(last_snapshot) >= Duration::from_secs(1)) {
-            publish(&engine, &update_tx, &ctx, now);
-            last_snapshot = now;
+            if publish(&engine, &update_tx, &ctx, now) {
+                last_snapshot = now;
+                dirty = false;
+            }
+        } else if !visible {
+            // Nothing is sent while hidden; the UI requests a fresh snapshot
+            // when it becomes visible again.
+            dirty = false;
         }
-        dirty = false;
 
-        let wait = engine.next_wait(now);
+        let mut wait = engine.next_wait(now);
+        if dirty && visible {
+            // A pending publish must be retried promptly even without deadlines.
+            let retry = Duration::from_millis(100);
+            wait = Some(wait.map_or(retry, |current| current.min(retry)));
+        }
         let command = match wait {
             Some(wait) if wait.is_zero() => cmd_rx.try_recv().ok(),
             Some(wait) => match cmd_rx.recv_timeout(wait) {
@@ -172,8 +222,10 @@ fn run_daemon(
             DaemonCommand::Shutdown => break,
             DaemonCommand::RequestSnapshot => {
                 let now = Instant::now();
-                publish(&engine, &update_tx, &ctx, now);
-                last_snapshot = now;
+                if publish(&engine, &update_tx, &ctx, now) {
+                    last_snapshot = now;
+                    dirty = false;
+                }
             }
             other => {
                 let now = Instant::now();
@@ -187,10 +239,22 @@ fn run_daemon(
     info!("timing daemon stopped");
 }
 
-fn publish(engine: &Engine, update_tx: &Sender<Snapshot>, ctx: &egui::Context, now: Instant) {
+/// Send a snapshot to the UI. Returns false when the queue was full so the
+/// caller keeps the pending state for a retry instead of dropping it.
+fn publish(engine: &Engine, update_tx: &Sender<Snapshot>, ctx: &egui::Context, now: Instant) -> bool {
     match update_tx.try_send(engine.snapshot(now)) {
-        Ok(()) | Err(TrySendError::Full(_)) => ctx.request_repaint(),
-        Err(TrySendError::Disconnected(_)) => debug!("UI snapshot receiver is gone"),
+        Ok(()) => {
+            ctx.request_repaint();
+            true
+        }
+        Err(TrySendError::Full(_)) => {
+            ctx.request_repaint();
+            false
+        }
+        Err(TrySendError::Disconnected(_)) => {
+            debug!("UI snapshot receiver is gone");
+            false
+        }
     }
 }
 
@@ -199,6 +263,8 @@ fn apply_effects(
     audio: &AudioHandle,
     ntp: &NtpWorker,
     cmd_tx: &Sender<DaemonCommand>,
+    ctx: &egui::Context,
+    ui_visible: &AtomicBool,
 ) {
     for effect in effects {
         match effect {
@@ -206,6 +272,13 @@ fn apply_effects(
             Effect::PreviewSound(sound) => audio.preview(sound),
             Effect::StopAudio => audio.stop(),
             Effect::Notify { title, body } => {
+                // Toast delivery can be suppressed by Windows Focus Assist, so
+                // also flash the taskbar button when the window is not visible.
+                if !ui_visible.load(Ordering::Relaxed) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Critical,
+                    ));
+                }
                 std::thread::spawn(move || {
                     let mut notification = notify_rust::Notification::new();
                     notification
