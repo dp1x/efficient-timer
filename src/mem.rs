@@ -18,13 +18,7 @@ pub fn process_memory() -> Option<MemoryReport> {
     imp::process_memory()
 }
 
-/// Private committed bytes, if the platform exposes it.
-///
-/// Compatibility helper for the status bar; prefer [`process_memory`] when both
-/// figures are needed.
-pub fn process_memory_bytes() -> Option<u64> {
-    process_memory().map(|report| report.private_bytes)
-}
+
 
 #[cfg(target_os = "windows")]
 mod imp {
@@ -130,6 +124,8 @@ mod tests {
         );
         #[cfg(target_os = "linux")]
         assert!(report.private_bytes <= report.working_set_bytes);
-        assert_eq!(process_memory_bytes(), Some(report.private_bytes));
+        // A second read may legitimately differ (the test itself allocates),
+        // so only the shape is asserted.
+        assert!(process_memory().is_some());
     }
 }
