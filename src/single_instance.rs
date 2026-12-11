@@ -10,6 +10,7 @@ use std::path::Path;
 use tracing::warn;
 
 /// Title of the main window, used to locate an already-running instance.
+#[cfg(target_os = "windows")]
 const WINDOW_TITLE: &str = "Efficient Timer";
 
 /// Result of trying to become the single running instance.

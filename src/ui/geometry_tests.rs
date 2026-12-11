@@ -165,8 +165,10 @@ fn menu_bar_replica(ui: &mut egui::Ui) {
 fn run_case(tab: Tab, size: Vec2) -> CaseResult {
     let ctx = test_context();
     let snapshot = fixture();
-    let mut config = Config::default();
-    config.display_precision = Precision::HoursMinutesSecondsMillis;
+    let mut config = Config {
+        display_precision: Precision::HoursMinutesSecondsMillis,
+        ..Config::default()
+    };
     if tab == Tab::Settings {
         config.ntp.mode = NtpMode::Off;
         config.ntp.server = NtpServerChoice::Custom;
