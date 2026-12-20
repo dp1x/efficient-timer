@@ -25,12 +25,12 @@ use super::widgets::probe::{self, Entry};
 use super::{header, quick_bar::QuickBarState, status_bar, theme, widgets};
 use widgets::Kind;
 
-/// The real window minimum (480x440), the audited minimum (520x480) and the
-/// standard size (680x560).
+/// The default window size (560x540), a larger standard size and the real
+/// minimum (480x440).
 const SIZES: [Vec2; 3] = [
-    Vec2::new(480.0, 440.0),
-    Vec2::new(520.0, 480.0),
+    Vec2::new(560.0, 540.0),
     Vec2::new(680.0, 560.0),
+    Vec2::new(480.0, 440.0),
 ];
 
 /// Sub-pixel tolerance: real defects are several points large.
@@ -161,10 +161,9 @@ fn menu_bar_replica(ui: &mut egui::Ui) {
     });
 }
 
-/// Render one tab twice (second frame is settled) and return the probe dump.
+/// Stress case: millisecond precision everywhere, and a custom NTP endpoint in
+/// Settings (which also shows the millisecond drift banner).
 fn run_case(tab: Tab, size: Vec2) -> CaseResult {
-    let ctx = test_context();
-    let snapshot = fixture();
     let mut config = Config {
         display_precision: Precision::HoursMinutesSecondsMillis,
         ..Config::default()
@@ -174,6 +173,13 @@ fn run_case(tab: Tab, size: Vec2) -> CaseResult {
         config.ntp.server = NtpServerChoice::Custom;
         config.ntp.custom_server = "time.example.com:123".to_string();
     }
+    run_case_config(tab, size, config)
+}
+
+/// Render one tab twice (second frame is settled) and return the probe dump.
+fn run_case_config(tab: Tab, size: Vec2, mut config: Config) -> CaseResult {
+    let ctx = test_context();
+    let snapshot = fixture();
     let sink = NoopSink::default();
     let mut quick = QuickBarState::default();
     let mut active = tab;
@@ -269,6 +275,7 @@ fn run_case(tab: Tab, size: Vec2) -> CaseResult {
                                 ui,
                                 &mut settings,
                                 &snapshot,
+                                &now_local,
                                 &mut config,
                                 &sink,
                             ),
@@ -353,6 +360,25 @@ fn assert_layout(tab: Tab, size: Vec2) {
                 group.rect
             );
         }
+    }
+
+    // (a2) Every group-box title is inside the tab pane: never clipped at the
+    // top edge of its scroll viewport.
+    let bodies = of(entries, Kind::RaisedBody);
+    assert_eq!(bodies.len(), 1, "{context}: one raised body");
+    let body_rect = bodies[0].rect;
+    for title in of(entries, Kind::GroupBoxTitle) {
+        assert!(
+            title.rect.min.y >= body_rect.min.y - EPS,
+            "{context}: group title {:?} clipped above the pane {:?}",
+            title.rect,
+            body_rect
+        );
+        assert!(
+            title.rect.min.x >= body_rect.min.x - EPS,
+            "{context}: group title {:?} clipped left of the pane",
+            title.rect
+        );
     }
 
     // (b) Leaf widgets never overlap on the same row. Only leaves in the same
@@ -491,6 +517,27 @@ fn every_tab_lays_out_cleanly_at_every_supported_size() {
             assert_layout(tab, size);
         }
     }
+}
+
+#[test]
+fn settings_fits_without_scrolling_at_the_default_size() {
+    let case = run_case_config(Tab::Settings, Vec2::new(560.0, 540.0), Config::default());
+    let bodies = of(&case.entries, Kind::RaisedBody);
+    assert_eq!(bodies.len(), 1);
+    let body = bodies[0].rect;
+    let lowest = of(&case.entries, Kind::GroupBox)
+        .iter()
+        .map(|group| group.rect.max.y)
+        .fold(f32::MIN, f32::max);
+    assert!(
+        lowest <= body.max.y + EPS,
+        "Settings content ends at {lowest} but the pane ends at {} - it must fit without scrolling",
+        body.max.y
+    );
+    // Every settings control family must actually render.
+    assert_eq!(of(&case.entries, Kind::Input).len(), 1);
+    assert!(!of(&case.entries, Kind::Radio).is_empty());
+    assert!(!of(&case.entries, Kind::Checkbox).is_empty());
 }
 
 #[test]

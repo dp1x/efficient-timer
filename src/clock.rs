@@ -42,6 +42,20 @@ impl NtpState {
     }
 }
 
+/// THE authoritative corrected local clock for every display surface.
+///
+/// Header clock, Settings preview, World Clock, Timer end times and the quick
+/// command preview must all derive their wall time from this helper so the
+/// active NTP offset is applied exactly once and consistently.
+pub fn corrected_now(wall: SystemTime, offset_ms: i64) -> DateTime<Local> {
+    DateTime::<Local>::from(shift_system_time(wall, offset_ms))
+}
+
+/// Corrected UTC clock, for previews that need a timezone-independent instant.
+pub fn corrected_utc_now(wall: SystemTime, offset_ms: i64) -> DateTime<chrono::Utc> {
+    DateTime::<chrono::Utc>::from(shift_system_time(wall, offset_ms))
+}
+
 /// Shift a `SystemTime` by a signed millisecond offset, falling back to the
 /// original time if the result would be out of range.
 pub fn shift_system_time(time: SystemTime, offset_ms: i64) -> SystemTime {
@@ -256,6 +270,20 @@ mod tests {
         // Must not panic when the shift exceeds the platform clock range; the
         // exact saturation point differs between Windows (FILETIME) and Unix.
         let _ = shift_system_time(tiny, i64::MIN);
+    }
+
+    #[test]
+    fn corrected_reads_share_one_offset_source() {
+        let wall = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let unshifted = DateTime::<Local>::from(wall).timestamp_millis();
+        for offset in [0_i64, 157, -250] {
+            let local = corrected_now(wall, offset);
+            let utc = corrected_utc_now(wall, offset);
+            // Both helpers represent the same instant...
+            assert_eq!(local.timestamp_millis(), utc.timestamp_millis());
+            // ...and apply exactly the requested offset.
+            assert_eq!(local.timestamp_millis() - unshifted, offset);
+        }
     }
 
     #[test]

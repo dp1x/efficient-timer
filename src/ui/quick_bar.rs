@@ -28,7 +28,13 @@ pub struct QuickBarState {
 }
 
 /// Draw the quick command row plus feedback line.
-pub fn show(ui: &mut Ui, state: &mut QuickBarState, sink: &dyn CommandSink, active_tab: &mut Tab) {
+pub fn show(
+    ui: &mut Ui,
+    state: &mut QuickBarState,
+    sink: &dyn CommandSink,
+    active_tab: &mut Tab,
+    now: &chrono::DateTime<chrono::Local>,
+) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Quick:").font(theme::ui_font(12.0)));
         let input_width = (ui.available_width() - 48.0).max(60.0);
@@ -43,7 +49,7 @@ pub fn show(ui: &mut Ui, state: &mut QuickBarState, sink: &dyn CommandSink, acti
         let submitted =
             response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
         if run.clicked() || submitted {
-            execute(state, sink, active_tab);
+            execute(state, sink, active_tab, now);
             response.request_focus();
         }
     });
@@ -66,7 +72,12 @@ pub fn show(ui: &mut Ui, state: &mut QuickBarState, sink: &dyn CommandSink, acti
     }
 }
 
-fn execute(state: &mut QuickBarState, sink: &dyn CommandSink, active_tab: &mut Tab) {
+fn execute(
+    state: &mut QuickBarState,
+    sink: &dyn CommandSink,
+    active_tab: &mut Tab,
+    now: &chrono::DateTime<chrono::Local>,
+) {
     match parse_quick(&state.input) {
         Ok(QuickCommand::Timer { duration }) => {
             sink.send(DaemonCommand::TimerAdd {
@@ -100,7 +111,7 @@ fn execute(state: &mut QuickBarState, sink: &dyn CommandSink, active_tab: &mut T
             state.input.clear();
             *active_tab = Tab::Alarms;
         }
-        Ok(QuickCommand::ZonePair { from, to }) => match zone_preview(from, to) {
+        Ok(QuickCommand::ZonePair { from, to }) => match zone_preview(from, to, now) {
             Some(text) => {
                 state.feedback = Some(Feedback { text, error: false });
                 *active_tab = Tab::World;
@@ -121,11 +132,15 @@ fn execute(state: &mut QuickBarState, sink: &dyn CommandSink, active_tab: &mut T
     }
 }
 
-/// Live offset preview between two cities.
-fn zone_preview(from: &CityEntry, to: &CityEntry) -> Option<String> {
+/// Live offset preview between two cities, using the corrected app clock.
+fn zone_preview(
+    from: &CityEntry,
+    to: &CityEntry,
+    now: &chrono::DateTime<chrono::Local>,
+) -> Option<String> {
     let from_tz: Tz = from.tz.parse().ok()?;
     let to_tz: Tz = to.tz.parse().ok()?;
-    let now = Utc::now();
+    let now = now.with_timezone(&Utc);
     let from_local = now.with_timezone(&from_tz);
     let to_local = now.with_timezone(&to_tz);
     let diff_secs =
@@ -148,11 +163,18 @@ mod tests {
     use super::*;
     use crate::cities::lookup_city;
 
+    fn fixed_now() -> chrono::DateTime<chrono::Local> {
+        // 2026-06-15 12:00:00 UTC, a date where neither hemisphere is mid-shift.
+        chrono::DateTime::<chrono::Local>::from(
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_781_524_800),
+        )
+    }
+
     #[test]
     fn dubai_to_tokyo_is_five_hours_ahead() {
         let from = lookup_city("dubai").expect("dubai");
         let to = lookup_city("tokyo").expect("tokyo");
-        let text = zone_preview(from, to).expect("preview");
+        let text = zone_preview(from, to, &fixed_now()).expect("preview");
         assert!(text.contains("Dubai"));
         assert!(text.contains("Tokyo"));
         assert!(text.contains("+5h 00m"), "unexpected: {text}");
@@ -162,10 +184,21 @@ mod tests {
     fn london_to_new_york_is_behind() {
         let from = lookup_city("london").expect("london");
         let to = lookup_city("nyc").expect("nyc");
-        let text = zone_preview(from, to).expect("preview");
+        let text = zone_preview(from, to, &fixed_now()).expect("preview");
         assert!(
             text.contains("-5h 00m") || text.contains("-4h 00m"),
             "unexpected: {text}"
         );
+    }
+
+    #[test]
+    fn preview_follows_the_corrected_clock() {
+        // The preview reads the passed (corrected) instant, never the OS clock.
+        let from = lookup_city("london").expect("london");
+        let to = lookup_city("tokyo").expect("tokyo");
+        let now = fixed_now();
+        let a = zone_preview(from, to, &now).expect("preview");
+        let b = zone_preview(from, to, &(now + chrono::Duration::hours(1))).expect("preview");
+        assert_ne!(a, b, "an hour later must change the shown times");
     }
 }

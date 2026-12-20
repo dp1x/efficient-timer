@@ -151,7 +151,9 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(config: &Config, now: Instant, wall: SystemTime) -> Self {
-        let now_local = Local::now();
+        // No NTP offset exists at startup, so the raw wall clock is the
+        // corrected clock here (and keeps construction deterministic in tests).
+        let now_local = DateTime::<Local>::from(wall);
         let mut alarms = Vec::new();
         let mut next_id = 1;
         for entry in &config.alarms {
@@ -202,6 +204,7 @@ impl Engine {
         label: String,
         effects: &mut Vec<Effect>,
         sound: Option<PathBuf>,
+        now_local: DateTime<Local>,
     ) {
         let id = self.alloc_id();
         self.alerts.push(ActiveAlert {
@@ -209,7 +212,7 @@ impl Engine {
             kind,
             source_id,
             label: label.clone(),
-            fired_at: Local::now(),
+            fired_at: now_local,
         });
         effects.push(Effect::PlayAlert {
             sound,
@@ -303,7 +306,14 @@ impl Engine {
             } else {
                 name
             };
-            self.push_alert(AlertKind::Timer, source_id, label, &mut effects, sound);
+            self.push_alert(
+                AlertKind::Timer,
+                source_id,
+                label,
+                &mut effects,
+                sound,
+                self.local_now(wall),
+            );
         }
         if self.alerts.is_empty() {
             for sound in looped_sounds {
@@ -338,7 +348,14 @@ impl Engine {
             } else {
                 label
             };
-            self.push_alert(AlertKind::Alarm, source_id, label, &mut effects, sound);
+            self.push_alert(
+                AlertKind::Alarm,
+                source_id,
+                label,
+                &mut effects,
+                sound,
+                now_local,
+            );
         }
 
         // NTP polling. Abandon queries that never produced a result so the clock

@@ -94,7 +94,7 @@ pub fn show(
             });
         });
         ui.add_space(1.0);
-        quick_bar::show(ui, quick, sink, active_tab);
+        quick_bar::show(ui, quick, sink, active_tab, now);
         if !snapshot.alerts.is_empty() {
             ui.add_space(2.0);
             for alert in snapshot.alerts.iter().take(MAX_ALERT_BANNERS) {

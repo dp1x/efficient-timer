@@ -11,7 +11,7 @@ use eframe::egui;
 use egui::Ui;
 use tracing::warn;
 
-use crate::clock::shift_system_time;
+use crate::clock::corrected_now;
 use crate::config::{AlarmConfig, Config, NtpConfig, Precision};
 use crate::daemon::snapshot::Snapshot;
 use crate::daemon::{DaemonCommand, DaemonHandle};
@@ -295,8 +295,8 @@ impl eframe::App for EfficientTimerApp {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
         let now_wall = SystemTime::now();
-        let now_local =
-            DateTime::<Local>::from(shift_system_time(now_wall, self.snapshot.clock.offset_ms));
+        // Every displayed wall time derives from this single corrected source.
+        let now_local = corrected_now(now_wall, self.snapshot.clock.offset_ms);
         let precision = self.precision();
         let focused = ctx.input(|input| input.focused);
 
@@ -409,6 +409,7 @@ impl eframe::App for EfficientTimerApp {
                         ui,
                         &mut self.tabs.settings,
                         &self.snapshot,
+                        &now_local,
                         &mut self.config,
                         &self.daemon,
                     ),
