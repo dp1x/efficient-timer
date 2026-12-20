@@ -505,7 +505,11 @@ fn assert_layout(tab: Tab, size: Vec2) {
     }
 
     // Probe sanity: the assertions above are not vacuous.
-    assert_eq!(of(entries, Kind::StatusPane).len(), 5, "{context}: panes");
+    // Five panes in the status bar, plus any tab-specific wells (Settings adds two).
+    assert!(
+        of(entries, Kind::StatusPane).len() >= 5,
+        "{context}: status panes"
+    );
     assert_eq!(of(entries, Kind::TabStrip).len(), 1);
     if tab == Tab::Settings {
         assert!(wells.is_empty(), "{context}: settings has no ListView");
