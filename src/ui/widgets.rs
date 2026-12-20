@@ -624,9 +624,14 @@ pub fn raised_body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     theme::paint_raised_bevel(ui.painter(), rect, false);
     probe::record(Kind::RaisedBody, rect);
+    // Extra top inset keeps group-box titles clear of the pane's top bevel.
+    let inner = Rect::from_min_max(
+        rect.min + Vec2::new(3.0, 9.0),
+        rect.max - Vec2::new(3.0, 3.0),
+    );
     let mut child = ui.new_child(
         UiBuilder::new()
-            .max_rect(rect.shrink(3.0))
+            .max_rect(inner)
             .layout(Layout::top_down(egui::Align::Min)),
     );
     add(&mut child)

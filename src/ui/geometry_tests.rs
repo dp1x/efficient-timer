@@ -538,8 +538,9 @@ fn settings_fits_without_scrolling_at_the_default_size() {
         "Settings content ends at {lowest} but the pane ends at {} - it must fit without scrolling",
         body.max.y
     );
-    // Every settings control family must actually render.
-    assert_eq!(of(&case.entries, Kind::Input).len(), 1);
+    // Every settings control family must actually render (quick command input
+    // in the header + the NTP interval field in the tab).
+    assert_eq!(of(&case.entries, Kind::Input).len(), 2);
     assert!(!of(&case.entries, Kind::Radio).is_empty());
     assert!(!of(&case.entries, Kind::Checkbox).is_empty());
 }
