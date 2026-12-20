@@ -378,43 +378,40 @@ impl eframe::App for EfficientTimerApp {
                 // Clearance so the selected tab can never cover a group-box title.
                 ui.add_space(10.0);
                 widgets::raised_body(ui, |ui| match self.tabs.active {
-                        Tab::Timers => tabs::timers::show(
-                            ui,
-                            &mut self.tabs.timers,
-                            &self.snapshot,
-                            &self.daemon,
-                            now,
-                            &now_local,
-                            precision,
-                        ),
-                        Tab::Alarms => tabs::alarms::show(
-                            ui,
-                            &mut self.tabs.alarms,
-                            &self.snapshot,
-                            &self.daemon,
-                        ),
-                        Tab::Stopwatch => tabs::stopwatch::show(
-                            ui,
-                            &mut self.tabs.stopwatch,
-                            &self.snapshot,
-                            &self.daemon,
-                            now,
-                        ),
-                        Tab::World => tabs::world::show(
-                            ui,
-                            &mut self.tabs.world,
-                            &mut self.config,
-                            &now_local,
-                            precision,
-                        ),
-                        Tab::Settings => tabs::settings::show(
-                            ui,
-                            &mut self.tabs.settings,
-                            &self.snapshot,
-                            &now_local,
-                            &mut self.config,
-                            &self.daemon,
-                        ),
+                    Tab::Timers => tabs::timers::show(
+                        ui,
+                        &mut self.tabs.timers,
+                        &self.snapshot,
+                        &self.daemon,
+                        now,
+                        &now_local,
+                        precision,
+                    ),
+                    Tab::Alarms => {
+                        tabs::alarms::show(ui, &mut self.tabs.alarms, &self.snapshot, &self.daemon)
+                    }
+                    Tab::Stopwatch => tabs::stopwatch::show(
+                        ui,
+                        &mut self.tabs.stopwatch,
+                        &self.snapshot,
+                        &self.daemon,
+                        now,
+                    ),
+                    Tab::World => tabs::world::show(
+                        ui,
+                        &mut self.tabs.world,
+                        &mut self.config,
+                        &now_local,
+                        precision,
+                    ),
+                    Tab::Settings => tabs::settings::show(
+                        ui,
+                        &mut self.tabs.settings,
+                        &self.snapshot,
+                        &now_local,
+                        &mut self.config,
+                        &self.daemon,
+                    ),
                 });
                 strip.paint_selected(ui.painter());
             });
