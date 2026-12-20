@@ -377,7 +377,10 @@ impl eframe::App for EfficientTimerApp {
                 }
                 // Clearance so the selected tab can never cover a group-box title.
                 ui.add_space(10.0);
-                widgets::raised_body(ui, |ui| match self.tabs.active {
+                widgets::raised_body(ui, |ui| {
+                    // Keep every group-box title clear of the pane's top bevel.
+                    ui.add_space(6.0);
+                    match self.tabs.active {
                     Tab::Timers => tabs::timers::show(
                         ui,
                         &mut self.tabs.timers,
@@ -412,6 +415,7 @@ impl eframe::App for EfficientTimerApp {
                         &mut self.config,
                         &self.daemon,
                     ),
+                }
                 });
                 strip.paint_selected(ui.painter());
             });

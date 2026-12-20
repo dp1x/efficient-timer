@@ -71,9 +71,9 @@ pub fn show(
                     // the scroll viewport's top edge.
                     ui.add_space(10.0);
                     display_group(ui, config, now);
-                    ui.add_space(5.0);
+                    ui.add_space(4.0);
                     ntp_group(ui, config, snapshot, sink, state);
-                    ui.add_space(5.0);
+                    ui.add_space(4.0);
                     alerts_window_group(ui, config, sink);
                 });
             });
@@ -197,11 +197,7 @@ fn ntp_group(
             }
             status_well(ui, snapshot);
         });
-        ui.label(
-            RichText::new("Internal correction only - the OS clock stays untouched.")
-                .size(9.5)
-                .color(theme::TEXT_MUTED),
-        );
+
     });
 }
 
@@ -289,6 +285,9 @@ fn status_well(ui: &mut Ui, snapshot: &Snapshot) {
     if let Some(error) = &clock.last_error {
         tooltip = format!("{tooltip}\nLast error: {error}");
     }
+    tooltip = format!(
+        "{tooltip}\n\nThe app clock uses the NTP offset internally; the OS taskbar clock is untouched without admin rights."
+    );
     let _ = hover.on_hover_text(tooltip);
 }
 
@@ -304,11 +303,6 @@ fn alerts_window_group(ui: &mut Ui, config: &mut Config, sink: &dyn CommandSink)
         });
         widgets::checkbox(ui, &mut config.start_minimized, "Start minimized to tray");
         widgets::checkbox(ui, &mut config.native_frame, "Use native OS window frame");
-        ui.label(
-            RichText::new("Toast + taskbar flash; audio falls back to visual.")
-                .size(9.5)
-                .color(theme::TEXT_MUTED),
-        );
     });
 }
 
