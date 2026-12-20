@@ -381,41 +381,44 @@ impl eframe::App for EfficientTimerApp {
                     // Keep every group-box title clear of the pane's top bevel.
                     ui.add_space(6.0);
                     match self.tabs.active {
-                    Tab::Timers => tabs::timers::show(
-                        ui,
-                        &mut self.tabs.timers,
-                        &self.snapshot,
-                        &self.daemon,
-                        now,
-                        &now_local,
-                        precision,
-                    ),
-                    Tab::Alarms => {
-                        tabs::alarms::show(ui, &mut self.tabs.alarms, &self.snapshot, &self.daemon)
+                        Tab::Timers => tabs::timers::show(
+                            ui,
+                            &mut self.tabs.timers,
+                            &self.snapshot,
+                            &self.daemon,
+                            now,
+                            &now_local,
+                            precision,
+                        ),
+                        Tab::Alarms => tabs::alarms::show(
+                            ui,
+                            &mut self.tabs.alarms,
+                            &self.snapshot,
+                            &self.daemon,
+                        ),
+                        Tab::Stopwatch => tabs::stopwatch::show(
+                            ui,
+                            &mut self.tabs.stopwatch,
+                            &self.snapshot,
+                            &self.daemon,
+                            now,
+                        ),
+                        Tab::World => tabs::world::show(
+                            ui,
+                            &mut self.tabs.world,
+                            &mut self.config,
+                            &now_local,
+                            precision,
+                        ),
+                        Tab::Settings => tabs::settings::show(
+                            ui,
+                            &mut self.tabs.settings,
+                            &self.snapshot,
+                            &now_local,
+                            &mut self.config,
+                            &self.daemon,
+                        ),
                     }
-                    Tab::Stopwatch => tabs::stopwatch::show(
-                        ui,
-                        &mut self.tabs.stopwatch,
-                        &self.snapshot,
-                        &self.daemon,
-                        now,
-                    ),
-                    Tab::World => tabs::world::show(
-                        ui,
-                        &mut self.tabs.world,
-                        &mut self.config,
-                        &now_local,
-                        precision,
-                    ),
-                    Tab::Settings => tabs::settings::show(
-                        ui,
-                        &mut self.tabs.settings,
-                        &self.snapshot,
-                        &now_local,
-                        &mut self.config,
-                        &self.daemon,
-                    ),
-                }
                 });
                 strip.paint_selected(ui.painter());
             });

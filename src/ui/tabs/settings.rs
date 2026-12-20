@@ -197,7 +197,6 @@ fn ntp_group(
             }
             status_well(ui, snapshot);
         });
-
     });
 }
 
