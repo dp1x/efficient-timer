@@ -368,6 +368,10 @@ fn assert_layout(tab: Tab, size: Vec2) {
     assert_eq!(bodies.len(), 1, "{context}: one raised body");
     let body_rect = bodies[0].rect;
     for title in of(entries, Kind::GroupBoxTitle) {
+        // Only the tab pane's titles: the header's group box lives in the top panel.
+        if title.scope != "central" {
+            continue;
+        }
         assert!(
             title.rect.min.y >= body_rect.min.y - EPS,
             "{context}: group title {:?} clipped above the pane {:?}",

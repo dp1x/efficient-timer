@@ -198,11 +198,9 @@ fn ntp_group(
             status_well(ui, snapshot);
         });
         ui.label(
-            RichText::new(
-                "Internal NTP correction only - the OS taskbar clock is untouched without admin rights.",
-            )
-            .size(9.5)
-            .color(theme::TEXT_MUTED),
+            RichText::new("Internal correction only - the OS clock stays untouched.")
+                .size(9.5)
+                .color(theme::TEXT_MUTED),
         );
     });
 }
@@ -307,11 +305,9 @@ fn alerts_window_group(ui: &mut Ui, config: &mut Config, sink: &dyn CommandSink)
         widgets::checkbox(ui, &mut config.start_minimized, "Start minimized to tray");
         widgets::checkbox(ui, &mut config.native_frame, "Use native OS window frame");
         ui.label(
-            RichText::new(
-                "Alerts post a toast and flash the taskbar; audio falls back to visual without a device.",
-            )
-            .size(9.5)
-            .color(theme::TEXT_MUTED),
+            RichText::new("Toast + taskbar flash; audio falls back to visual.")
+                .size(9.5)
+                .color(theme::TEXT_MUTED),
         );
     });
 }
