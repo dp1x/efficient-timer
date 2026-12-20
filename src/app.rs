@@ -415,7 +415,6 @@ impl eframe::App for EfficientTimerApp {
                             &mut self.config,
                             &self.daemon,
                         ),
-                    }
                 });
                 strip.paint_selected(ui.painter());
             });
