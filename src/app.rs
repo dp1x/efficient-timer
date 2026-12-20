@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use chrono::{DateTime, Local};
 use crossbeam_channel::Receiver;
 use eframe::egui;
 use egui::Ui;
